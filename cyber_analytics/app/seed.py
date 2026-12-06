@@ -7,7 +7,10 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import AlertSeverity, AlertStatus, CyberAlert, EventType, SecurityEvent
+from app.models import (
+    AlertSeverity, AlertStatus, CameraRegistry, CyberAlert, EventType, PhysicalEvent,
+    SecurityEvent, UserAccessProfile,
+)
 from app.privacy import hmac_hex, device_fingerprint
 from app.config import settings
 
@@ -225,3 +228,52 @@ def seed_database_if_empty(db: Session) -> None:
     db.commit()
     logger.info("Successfully seeded database with security events and cyber alerts.")
 
+
+
+def seed_correlation_if_empty(db: Session) -> None:
+    """Camera zones, operator access profiles and a demo cyber-physical story."""
+    if (db.scalar(select(func.count(CameraRegistry.camera_id))) or 0) > 0:
+        return
+    now = datetime.now(timezone.utc)
+
+    for cam_id, name, zone, vlan, restricted in [
+        ("CAM-002", "Parking Lot North", "Parking", "VLAN-20", False),
+        ("CAM-007", "Server Room Door", "Server Room", "VLAN-30", True),
+        ("CAM-011", "Loading Dock", "Loading Dock", "VLAN-20", False),
+        ("CAM-014", "Main Lobby", "Lobby", "VLAN-10", False),
+        ("CAM-019", "Server Room Racks", "Server Room", "VLAN-30", True),
+    ]:
+        db.add(CameraRegistry(camera_id=cam_id, name=name, zone=zone, vlan=vlan, restricted=restricted))
+
+    for uid, role, zones, start, end in [
+        ("j.mehta", "lead_operator", ["Lobby", "Parking", "Loading Dock"], 0, 24),
+        ("usr_alice", "operator", ["Lobby", "Parking"], 0, 24),
+        ("usr_bob", "operator", ["Loading Dock"], 8, 18),
+        ("usr_carol", "operator", ["Lobby", "Parking"], 0, 24),
+        ("admin", "admin", ["Lobby", "Parking", "Loading Dock", "Server Room"], 0, 24),
+    ]:
+        db.add(UserAccessProfile(user_id=uid, role=role, authorized_zones=zones,
+                                 shift_start_hour=start, shift_end_hour=end))
+    db.flush()
+
+    def ev(minutes_ago: float, etype: EventType, **kw):
+        db.add(SecurityEvent(
+            timestamp=now - timedelta(minutes=minutes_ago), event_type=etype.value,
+            ip_address=kw.pop("ip_address", "10.0.4.22"), device_fingerprint=kw.pop("fp", "fp_tablet04"),
+            success=kw.pop("success", True), **kw))
+
+    # Demo story: usr_carol fails to log in, badges into the server room, AI flags an intrusion there.
+    ev(32, EventType.LOGIN_FAILED, user_id="usr_carol", username_attempted="usr_carol", success=False,
+       ip_address="10.0.1.45", fp="fp_ws03")
+    ev(30, EventType.BADGE_SWIPE, user_id="usr_carol", camera_id="CAM-007",
+       event_metadata={"door": "Server Room Door", "zone": "Server Room"}, ip_address="10.0.1.45", fp="fp_badge")
+    db.add(PhysicalEvent(timestamp=now - timedelta(minutes=29), camera_id="CAM-007", zone="Server Room",
+                         event_type="intrusion", severity="high", score=0.91,
+                         description="Person detected at rack 4 after badge entry"))
+    # Insider pattern: usr_bob (Loading Dock only) pulls Server Room footage.
+    for i, vid in enumerate(["vid-701", "vid-702", "vid-703"]):
+        ev(55 - i * 3, EventType.VIDEO_DOWNLOAD, user_id="usr_bob", camera_id="CAM-019", video_id=vid)
+    for i in range(2):
+        ev(48 - i * 2, EventType.VIDEO_VIEW, user_id="usr_bob", camera_id="CAM-007", video_id=f"vid-71{i}")
+    db.commit()
+    logger.info("Seeded camera registry, access profiles and correlation demo story.")

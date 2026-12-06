@@ -75,6 +75,32 @@ def init_db(db_path: str = DB_FILE):
     );
     """)
 
+    # 4. Users + Sessions (authentication)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        full_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'operator',
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until REAL NOT NULL DEFAULT 0,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        last_login_at TEXT
+    );
+    """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        created_at REAL NOT NULL,
+        expires_at REAL NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);")
+
     # Indexes for fast lookup
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_incidents_time ON incidents(timestamp);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_incidents_severity ON incidents(severity);")
@@ -370,6 +396,159 @@ def get_db_summary(db_path: str = DB_FILE) -> Dict[str, Any]:
         "tamperedRecords": tampered_count,
         "integrityStatus": "ALL RECORDS VALID" if tampered_count == 0 else f"{tampered_count} RECORD(S) FLAGGED"
     }
+
+
+# ---------------------------------------------------------------------------
+# Authentication
+# ---------------------------------------------------------------------------
+import hmac
+import re
+import secrets
+
+SESSION_TTL_SECONDS = 8 * 3600          # one shift
+MAX_FAILED_ATTEMPTS = 5
+LOCKOUT_SECONDS = 15 * 60
+MIN_PASSWORD_LENGTH = 10
+_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2 ** 14, 8, 1
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,32}$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class AuthError(Exception):
+    """Raised with a message that is safe to show to the end user."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        _, n, r, p, salt_hex, digest_hex = stored.split("$")
+        digest = hashlib.scrypt(password.encode("utf-8"), salt=bytes.fromhex(salt_hex),
+                                n=int(n), r=int(r), p=int(p), dklen=len(digest_hex) // 2)
+        return hmac.compare_digest(digest.hex(), digest_hex)
+    except Exception:
+        return False
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _public_user(row: sqlite3.Row) -> Dict[str, Any]:
+    return {"id": row["id"], "username": row["username"], "email": row["email"],
+            "fullName": row["full_name"], "role": row["role"]}
+
+
+def _validate_password(password: str) -> None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise AuthError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+    if password.lower() == password or password.upper() == password or not any(c.isdigit() for c in password):
+        raise AuthError("Password needs upper and lower case letters and at least one number.")
+
+
+def create_user(username: str, email: str, full_name: str, password: str,
+                db_path: str = DB_FILE) -> Dict[str, Any]:
+    """Create an account. The very first account becomes admin; everyone after is an operator."""
+    init_db(db_path)
+    username, email, full_name = (username or "").strip(), (email or "").strip(), (full_name or "").strip()
+    if not _USERNAME_RE.match(username):
+        raise AuthError("Username must be 3-32 characters: letters, numbers, dot, dash or underscore.")
+    if not _EMAIL_RE.match(email):
+        raise AuthError("Enter a valid email address.")
+    if len(full_name) < 2:
+        raise AuthError("Enter your full name.")
+    _validate_password(password or "")
+
+    conn = get_db_connection(db_path)
+    try:
+        cur = conn.cursor()
+        role = "admin" if cur.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0 else "operator"
+        try:
+            cur.execute(
+                "INSERT INTO users (username, email, full_name, password_hash, role) VALUES (?, ?, ?, ?, ?)",
+                (username, email, full_name, hash_password(password), role),
+            )
+        except sqlite3.IntegrityError:
+            raise AuthError("That username or email is already registered.", 409)
+        conn.commit()
+        return _public_user(cur.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone())
+    finally:
+        conn.close()
+
+
+# Verified against when the account does not exist, so response time doesn't reveal valid usernames.
+_DUMMY_HASH = hash_password("dummy-password-for-timing")
+
+
+def login(identifier: str, password: str, db_path: str = DB_FILE) -> Dict[str, Any]:
+    """Verify credentials and return {token, expiresAt, user}. Locks the account after repeated failures."""
+    init_db(db_path)
+    identifier = (identifier or "").strip()
+    conn = get_db_connection(db_path)
+    try:
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM users WHERE username = ? OR email = ?", (identifier, identifier)).fetchone()
+        now = time.time()
+        if row is None:
+            verify_password(password or "", _DUMMY_HASH)
+            raise AuthError("Incorrect username or password.", 401)
+        if row["locked_until"] > now:
+            minutes = int((row["locked_until"] - now) // 60) + 1
+            raise AuthError(f"Too many failed attempts. Try again in {minutes} minute(s).", 429)
+        if not verify_password(password or "", row["password_hash"]):
+            attempts = row["failed_attempts"] + 1
+            locked_until = now + LOCKOUT_SECONDS if attempts >= MAX_FAILED_ATTEMPTS else 0
+            cur.execute("UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?",
+                        (0 if locked_until else attempts, locked_until, row["id"]))
+            conn.commit()
+            raise AuthError("Incorrect username or password.", 401)
+
+        token = secrets.token_urlsafe(32)
+        expires = now + SESSION_TTL_SECONDS
+        cur.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+        cur.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                    (_token_hash(token), row["id"], now, expires))
+        cur.execute("UPDATE users SET failed_attempts = 0, locked_until = 0, last_login_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (row["id"],))
+        conn.commit()
+        return {"token": token, "expiresAt": expires, "user": _public_user(row)}
+    finally:
+        conn.close()
+
+
+def get_user_for_token(token: Optional[str], db_path: str = DB_FILE) -> Optional[Dict[str, Any]]:
+    if not token:
+        return None
+    init_db(db_path)
+    conn = get_db_connection(db_path)
+    try:
+        row = conn.execute(
+            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
+            (_token_hash(token), time.time()),
+        ).fetchone()
+        return _public_user(row) if row else None
+    finally:
+        conn.close()
+
+
+def logout(token: Optional[str], db_path: str = DB_FILE) -> None:
+    if not token:
+        return
+    conn = get_db_connection(db_path)
+    try:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

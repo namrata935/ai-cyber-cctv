@@ -57,44 +57,44 @@ export function CameraCyberHealthView({
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Healthy Heartbeats</span>
+            <span className="text-sm font-semibold">Healthy Heartbeats</span>
             <ShieldCheck className="size-4 text-success" />
           </div>
           <p className="mt-2 text-2xl font-bold tabular-nums text-success">{healthyCount}</p>
-          <p className="text-[10px] text-muted-foreground">Pinging within 30s threshold</p>
+          <p className="text-sm text-muted-foreground">Pinging within 30s threshold</p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Jitter / Warnings</span>
+            <span className="text-sm font-semibold">Jitter / Warnings</span>
             <AlertTriangle className="size-4 text-warning" />
           </div>
           <p className="mt-2 text-2xl font-bold tabular-nums text-warning">{warningCount}</p>
-          <p className="text-[10px] text-muted-foreground">High latency or failed RTSP probes</p>
+          <p className="text-sm text-muted-foreground">High latency or failed RTSP probes</p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Tamper Suspected</span>
+            <span className="text-sm font-semibold">Tamper Suspected</span>
             <ShieldAlert className="size-4 text-critical" />
           </div>
           <p className="mt-2 text-2xl font-bold tabular-nums text-critical">{tamperedCount}</p>
-          <p className="text-[10px] text-critical">Missing heartbeats or hash mismatch</p>
+          <p className="text-sm text-critical">Missing heartbeats or hash mismatch</p>
         </div>
 
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Offline / Disconnected</span>
+            <span className="text-sm font-semibold">Offline / Disconnected</span>
             <CameraOff className="size-4 text-muted-foreground" />
           </div>
           <p className="mt-2 text-2xl font-bold tabular-nums text-muted-foreground">{offlineCount}</p>
-          <p className="text-[10px] text-muted-foreground">No active network response</p>
+          <p className="text-sm text-muted-foreground">No active network response</p>
         </div>
       </div>
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col gap-3 rounded-lg border border-border/70 bg-card p-3 md:flex-row md:items-center md:justify-between">
-        <div className="inline-flex rounded-md border border-border/80 bg-background/50 p-0.5 text-xs">
+        <div className="inline-flex rounded-md border border-border/80 bg-background/50 p-0.5 text-sm">
           <button
             type="button"
             onClick={() => setFilter("all")}
@@ -154,7 +154,7 @@ export function CameraCyberHealthView({
             placeholder="Search camera ID or name..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-md border border-border bg-background py-1 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+            className="w-full rounded-md border border-border bg-background py-1 pl-8 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
           />
         </div>
       </div>
@@ -162,8 +162,8 @@ export function CameraCyberHealthView({
       {/* Camera Cyber Table */}
       <div className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-border bg-muted/30 uppercase tracking-wider text-muted-foreground">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-border bg-muted/30 text-muted-foreground">
               <tr>
                 <th className="px-3 py-2.5 font-medium">Camera</th>
                 <th className="px-3 py-2.5 font-medium">Heartbeat Status</th>
@@ -206,11 +206,11 @@ export function CameraCyberHealthView({
                           <Cctv className="size-4" />
                         </span>
                         <div>
-                          <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-foreground">
+                          <div className="flex items-center gap-1.5 font-mono text-sm font-semibold text-foreground">
                             {cam.camera_id}
-                            <span className="font-sans text-xs font-normal text-muted-foreground">· {cam.name}</span>
+                            <span className="font-sans text-sm font-normal text-muted-foreground">· {cam.name}</span>
                           </div>
-                          <p className="text-[10px] text-muted-foreground">{cam.location}</p>
+                          <p className="text-sm text-muted-foreground">{cam.location}</p>
                         </div>
                       </div>
                     </td>
@@ -227,7 +227,7 @@ export function CameraCyberHealthView({
                             isOffline && "bg-muted-foreground"
                           )}
                         />
-                        <div className="font-mono text-[11px]">
+                        <div className="font-mono text-sm">
                           <span
                             className={cn(
                               isHealthy && "text-success",
@@ -253,7 +253,7 @@ export function CameraCyberHealthView({
                     <td className="px-3 py-3">
                       <span
                         className={cn(
-                          "inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase",
+                          "inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-sm font-semibold ",
                           isHealthy && "border-success/30 bg-success/10 text-success",
                           isWarning && "border-warning/30 bg-warning/10 text-warning",
                           isTampered && "border-critical bg-critical/15 text-critical glow-critical",
@@ -269,7 +269,7 @@ export function CameraCyberHealthView({
 
                     {/* RTSP Stream Security */}
                     <td className="px-3 py-3">
-                      <div className="flex items-center gap-1 font-mono text-[10px]">
+                      <div className="flex items-center gap-1 font-mono text-sm">
                         {cam.stream_secure ? (
                           <span className="flex items-center gap-1 text-success">
                             <Lock className="size-3" /> TLS / SRTP
@@ -286,7 +286,7 @@ export function CameraCyberHealthView({
                     <td className="px-3 py-3">
                       <span
                         className={cn(
-                          "font-mono text-xs font-semibold tabular-nums",
+                          "font-mono text-sm font-semibold tabular-nums",
                           cam.unauthorized_attempts > 5 ? "text-critical" : cam.unauthorized_attempts > 0 ? "text-warning" : "text-muted-foreground"
                         )}
                       >
@@ -301,7 +301,7 @@ export function CameraCyberHealthView({
                           <button
                             type="button"
                             onClick={() => onSelectCameraAlerts(cam.camera_id)}
-                            className="rounded border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-cyan hover:text-cyan"
+                            className="rounded border border-border bg-background px-2 py-1 text-sm text-muted-foreground transition-colors hover:border-cyan hover:text-cyan"
                           >
                             Filter Alerts ({cam.active_alerts})
                           </button>
@@ -310,7 +310,7 @@ export function CameraCyberHealthView({
                           <button
                             type="button"
                             onClick={() => onSelectCameraInGraph(cam.camera_id)}
-                            className="rounded border border-cyan/40 bg-cyan/10 px-2 py-1 text-[11px] font-medium text-cyan transition-colors hover:bg-cyan hover:text-black"
+                            className="rounded border border-cyan/40 bg-cyan/10 px-2 py-1 text-sm font-medium text-cyan transition-colors hover:bg-cyan hover:text-black"
                           >
                             Graph View
                           </button>

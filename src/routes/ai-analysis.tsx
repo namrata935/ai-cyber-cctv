@@ -411,7 +411,7 @@ function AiAnalysis() {
           <div className="flex items-center gap-2">
             <div
               className={cn(
-                "flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium",
+                "flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium",
                 modelStatus.status === "online"
                   ? "border-success/30 bg-success/10 text-success"
                   : "border-warning/30 bg-warning/10 text-warning",
@@ -440,13 +440,13 @@ function AiAnalysis() {
 
       {/* Subsystem Capabilities Pill Bar */}
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-xs">
+        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
           <div className="flex size-7 items-center justify-center rounded bg-primary/10 text-primary">
             <ScanSearch className="size-4" />
           </div>
           <div>
             <div className="font-semibold text-foreground">YOLOv8 Objects</div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-sm text-muted-foreground">
               {modelStatus.metrics?.detector_mAP50
                 ? `mAP@0.5: ${(modelStatus.metrics.detector_mAP50 * 100).toFixed(0)}%`
                 : "Persons, Valuables, Bags"}
@@ -454,33 +454,33 @@ function AiAnalysis() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-xs">
+        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
           <div className="flex size-7 items-center justify-center rounded bg-accent/10 text-accent">
             <Activity className="size-4" />
           </div>
           <div>
             <div className="font-semibold text-foreground">MediaPipe Pose</div>
-            <div className="text-[11px] text-muted-foreground">33 Landmarks & Skeletons</div>
+            <div className="text-sm text-muted-foreground">33 Landmarks & Skeletons</div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-xs">
+        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
           <div className="flex size-7 items-center justify-center rounded bg-warning/10 text-warning">
             <ShieldAlert className="size-4" />
           </div>
           <div>
             <div className="font-semibold text-foreground">Incident Engine</div>
-            <div className="text-[11px] text-muted-foreground">Falls, Thefts, Intrusions</div>
+            <div className="text-sm text-muted-foreground">Falls, Thefts, Intrusions</div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-xs">
+        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
           <div className="flex size-7 items-center justify-center rounded bg-critical/10 text-critical">
             <Cpu className="size-4" />
           </div>
           <div>
             <div className="font-semibold text-foreground">LSTM Sequence</div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-sm text-muted-foreground">
               {modelStatus.metrics?.accuracy
                 ? `Accuracy: ${(modelStatus.metrics.accuracy * 100).toFixed(1)}%`
                 : "cctvmodel.keras Violence"}
@@ -490,7 +490,7 @@ function AiAnalysis() {
       </div>
 
       {modelStatus.status !== "online" && (
-        <div className="mb-4 flex flex-col gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3.5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+        <div className="mb-4 flex flex-col gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3.5 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <Cpu className="size-4 shrink-0 text-warning" />
             <span>
@@ -498,7 +498,7 @@ function AiAnalysis() {
               to run real-time YOLOv8, MediaPipe, and Keras inference:
             </span>
           </div>
-          <code className="shrink-0 select-all rounded bg-background px-2.5 py-1 font-mono text-[11px] text-primary">
+          <code className="shrink-0 select-all rounded bg-background px-2.5 py-1 font-mono text-sm text-primary">
             npm run model:serve
           </code>
         </div>
@@ -527,7 +527,7 @@ function AiAnalysis() {
               <TabsTrigger value="evidence" className="relative">
                 <Vault className="size-4" /> Live Evidence Tab
                 {liveEvidenceList.length > 0 && (
-                  <span className="ml-1.5 rounded-full bg-critical px-1.5 py-0.2 font-mono text-[10px] font-bold text-destructive-foreground">
+                  <span className="ml-1.5 rounded-full bg-critical px-1.5 py-0.2 font-mono text-sm font-bold text-destructive-foreground">
                     {liveEvidenceList.length}
                   </span>
                 )}
@@ -559,16 +559,17 @@ function AiAnalysis() {
                 )}
 
                 {!camOn && (
-                  <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                    <Camera className="size-8 opacity-40" />
-                    <span className="font-mono text-xs">
+                  <div className="relative flex size-full flex-col items-center justify-center gap-3 text-muted-foreground">
+                    <img src="/img/cam-lobby.jpg" alt="" aria-hidden className="absolute inset-0 size-full object-cover opacity-20 grayscale" />
+                    <Camera className="relative size-12 opacity-60" />
+                    <span className="relative font-mono text-lg">
                       CAMERA OFFLINE · CLICK &apos;START CAMERA&apos;
                     </span>
                   </div>
                 )}
 
                 {camOn && (
-                  <div className="absolute left-3 top-3 flex items-center gap-2 rounded bg-background/85 px-2.5 py-1 font-mono text-[11px] backdrop-blur">
+                  <div className="absolute left-3 top-3 flex items-center gap-2 rounded bg-background/85 px-2.5 py-1 font-mono text-sm backdrop-blur">
                     <StatusDot tone={liveStreamActive ? "critical" : "success"} />
                     <span>
                       {liveStreamActive
@@ -580,7 +581,7 @@ function AiAnalysis() {
 
                 {/* Live Detected Objects Counter Badge */}
                 {liveStreamActive && liveResult && (
-                  <div className="absolute right-3 top-3 flex items-center gap-2 rounded bg-black/80 px-2.5 py-1 text-[11px] text-white backdrop-blur">
+                  <div className="absolute right-3 top-3 flex items-center gap-2 rounded bg-black/80 px-2.5 py-1 text-sm text-white backdrop-blur">
                     <User className="size-3.5 text-primary" />
                     <span>{liveResult.objectsCount} Objects</span>
                     <span className="text-white/40">|</span>
@@ -658,12 +659,12 @@ function AiAnalysis() {
                     pick(e.dataTransfer.files[0]);
                   }}
                   className={cn(
-                    "flex aspect-video cursor-pointer flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed text-sm text-muted-foreground transition-colors",
+                    "flex aspect-video cursor-pointer flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed text-base text-muted-foreground transition-colors",
                     drag ? "border-primary bg-primary/10" : "hover:border-primary/60",
                   )}
                 >
                   <Upload className="size-8" /> Drag & drop a CCTV recording, or click to browse
-                  <span className="text-xs">
+                  <span className="text-sm">
                     MP4, WebM, MOV · Evaluated through YOLOv8, MediaPipe, & Keras LSTM
                   </span>
                   <input
@@ -700,7 +701,7 @@ function AiAnalysis() {
                   )}
                 </div>
                 {file && (
-                  <span className="truncate font-mono text-xs text-muted-foreground">
+                  <span className="truncate font-mono text-sm text-muted-foreground">
                     {file.name}
                   </span>
                 )}
@@ -711,11 +712,11 @@ function AiAnalysis() {
             <TabsContent value="evidence" className="mt-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
                 <div>
-                  <h3 className="text-sm font-semibold flex items-center gap-1.5 text-foreground">
+                  <h3 className="text-base font-semibold flex items-center gap-1.5 text-foreground">
                     <Vault className="size-4 text-cyan" />
                     Live Forensic Evidence Vault
                   </h3>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-sm text-muted-foreground">
                     Real-time evidentiary snapshots timestamped &amp; SHA-256 hashed whenever violence or altercations are identified.
                   </p>
                 </div>
@@ -723,7 +724,7 @@ function AiAnalysis() {
                   size="sm"
                   variant="outline"
                   onClick={() => navigate({ to: "/evidence" })}
-                  className="text-xs gap-1.5 font-mono"
+                  className="text-sm gap-1.5 font-mono"
                 >
                   Open Evidence Vault <ExternalLink className="size-3" />
                 </Button>
@@ -733,7 +734,7 @@ function AiAnalysis() {
                 <div className="rounded-md border border-dashed border-border/70 p-12 text-center text-muted-foreground">
                   <ShieldCheck className="mx-auto mb-2 size-8 text-cyan/60" />
                   <p className="font-medium text-foreground">No Live Violence Evidence Captured Yet</p>
-                  <p className="mt-1 text-xs max-w-md mx-auto">
+                  <p className="mt-1 text-sm max-w-md mx-auto">
                     When the AI Engine flags violence, struggles, or physical altercations, evidentiary snapshots are automatically stamped with a cryptographic SHA-256 seal and archived here and in the Digital Evidence Vault.
                   </p>
                 </div>
@@ -745,7 +746,7 @@ function AiAnalysis() {
                         {item.snapshotData ? (
                           <img src={item.snapshotData} alt={item.file} className="size-full object-contain" />
                         ) : (
-                          <div className="flex size-full items-center justify-center font-mono text-xs text-muted-foreground">
+                          <div className="flex size-full items-center justify-center font-mono text-sm text-muted-foreground">
                             SNAPSHOT ARCHIVED
                           </div>
                         )}
@@ -754,16 +755,16 @@ function AiAnalysis() {
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center justify-between text-sm">
                         <span className="font-mono font-bold text-cyan">{item.id}</span>
-                        <span className="font-mono text-[10px] text-muted-foreground">{item.time}</span>
+                        <span className="font-mono text-sm text-muted-foreground">{item.time}</span>
                       </div>
 
-                      <div className="text-[11px] text-muted-foreground truncate">
+                      <div className="text-sm text-muted-foreground truncate">
                         Linked: <span className="font-mono text-foreground">{item.incident}</span> · {item.file}
                       </div>
 
-                      <div className="break-all rounded bg-terminal p-1.5 font-mono text-[10px] text-cyan border border-border/40">
+                      <div className="break-all rounded bg-terminal p-1.5 font-mono text-sm text-cyan border border-border/40">
                         SHA-256: {item.hash.slice(0, 24)}...
                       </div>
 
@@ -771,7 +772,7 @@ function AiAnalysis() {
                         <Button
                           size="sm"
                           variant="secondary"
-                          className="flex-1 text-xs h-7"
+                          className="flex-1 text-sm h-7"
                           onClick={() => navigate({ to: "/evidence" })}
                         >
                           View in Vault
@@ -779,7 +780,7 @@ function AiAnalysis() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-7 text-xs"
+                          className="h-7 text-sm"
                           onClick={() => {
                             navigator.clipboard.writeText(item.hash);
                             toast.success("SHA-256 hash copied");
@@ -798,12 +799,12 @@ function AiAnalysis() {
           {/* Annotated AI Snapshot Visualization View */}
           {result?.annotatedFrame && (
             <div className="mt-4 rounded-md border bg-panel/60 p-3">
-              <div className="mb-2 flex items-center justify-between text-xs font-medium">
+              <div className="mb-2 flex items-center justify-between text-sm font-medium">
                 <span className="flex items-center gap-1.5 text-foreground">
                   <Layers className="size-4 text-primary" />
                   AI Annotated Surveillance Overlay (YOLOv8 Bboxes + MediaPipe Skeletons)
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground">
+                <span className="font-mono text-sm text-muted-foreground">
                   Inference: {result.processingTimeMs} ms
                 </span>
               </div>
@@ -820,12 +821,12 @@ function AiAnalysis() {
           {/* 15-Frame Sequence Filmstrip Preview */}
           {capturedFrames.length > 0 && (
             <div className="mt-4 rounded-md border bg-panel/50 p-3">
-              <div className="mb-2 flex items-center justify-between text-xs">
+              <div className="mb-2 flex items-center justify-between text-sm">
                 <span className="flex items-center gap-1.5 font-medium text-foreground">
                   <Film className="size-3.5 text-primary" />
                   Sequence Filmstrip ({capturedFrames.length} temporal frames evaluated)
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground">
+                <span className="font-mono text-sm text-muted-foreground">
                   Input Shape: (1, 15, 128, 128, 3)
                 </span>
               </div>
@@ -850,12 +851,12 @@ function AiAnalysis() {
         <div className="space-y-4">
           <Panel title="Surveillance AI Intelligence">
             {busy && (
-              <div className="flex flex-col items-center justify-center gap-3 py-14 text-center text-sm text-muted-foreground">
+              <div className="flex flex-col items-center justify-center gap-3 py-14 text-center text-base text-muted-foreground">
                 <Loader2 className="size-8 animate-spin text-primary" />
                 <p className="font-medium text-foreground">
                   {busyStep || "Running multi-modal inference…"}
                 </p>
-                <p className="max-w-xs text-xs">
+                <p className="max-w-xs text-sm">
                   Running YOLOv8 spatial detections, MediaPipe 33-joint pose graph, and Bi-LSTM
                   temporal sequence layers.
                 </p>
@@ -863,10 +864,10 @@ function AiAnalysis() {
             )}
 
             {!busy && !result && !liveResult && (
-              <div className="py-14 text-center text-sm text-muted-foreground">
+              <div className="py-14 text-center text-base text-muted-foreground">
                 <ScanSearch className="mx-auto mb-2 size-8 opacity-40" />
                 <p>No video window evaluated yet.</p>
-                <p className="mt-1 text-xs">
+                <p className="mt-1 text-sm">
                   Start webcam or upload clip, then click &apos;Evaluate 15-Frame Window&apos; or
                   toggle Continuous Live Detection.
                 </p>
@@ -906,14 +907,14 @@ function AiAnalysis() {
                         )}
                         <span
                           className={cn(
-                            "text-xl font-black tracking-wider",
+                            "text-xl font-black",
                             isThreat ? "text-critical" : "text-success",
                           )}
                         >
                           {label}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs text-muted-foreground">{threatDescription}</p>
+                      <p className="mt-1 text-sm text-muted-foreground">{threatDescription}</p>
                       {isThreat && (
                         <div className="mt-2 flex justify-center">
                           <SeverityBadge severity={sev} />
@@ -930,7 +931,7 @@ function AiAnalysis() {
 
                   return (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs font-semibold">
+                      <div className="flex items-center justify-between text-sm font-semibold">
                         <span className="flex items-center gap-1.5 text-foreground">
                           <AlertTriangle className="size-3.5 text-warning" />
                           Detected Security Incidents ({incs.length})
@@ -940,22 +941,22 @@ function AiAnalysis() {
                         {incs.map((inc, i) => (
                           <div
                             key={i}
-                            className="flex items-start justify-between gap-2 rounded-md border bg-panel p-2.5 text-xs"
+                            className="flex items-start justify-between gap-2 rounded-md border bg-panel p-2.5 text-sm"
                           >
                             <div className="space-y-0.5">
                               <div className="flex items-center gap-2">
-                                <span className="font-semibold text-foreground uppercase tracking-wider text-[11px]">
+                                <span className="font-semibold text-foreground text-sm">
                                   {inc.type.replace(/_/g, " ")}
                                 </span>
                                 <SeverityBadge severity={inc.severity} />
                               </div>
-                              <p className="text-[11px] text-muted-foreground">{inc.description}</p>
+                              <p className="text-sm text-muted-foreground">{inc.description}</p>
                             </div>
                             <div className="text-right shrink-0">
                               <span className="font-mono font-bold text-foreground">
                                 {inc.severityScore || Math.round((inc.confidence || 0.8) * 100)}/100
                               </span>
-                              <div className="text-[10px] text-muted-foreground">Score</div>
+                              <div className="text-sm text-muted-foreground">Score</div>
                             </div>
                           </div>
                         ))}
@@ -976,8 +977,8 @@ function AiAnalysis() {
                   }
 
                   return (
-                    <div className="space-y-1.5 rounded-md border bg-panel p-2.5 text-xs">
-                      <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+                    <div className="space-y-1.5 rounded-md border bg-panel p-2.5 text-sm">
+                      <div className="flex items-center justify-between text-sm font-medium text-muted-foreground">
                         <span className="flex items-center gap-1">
                           <Package className="size-3.5" /> Objects in Field of View (
                           {objects.length})
@@ -987,7 +988,7 @@ function AiAnalysis() {
                         {Object.entries(counts).map(([name, count]) => (
                           <span
                             key={name}
-                            className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-foreground"
+                            className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 font-mono text-sm text-foreground"
                           >
                             <span className="font-bold text-primary">{count}x</span> {name}
                           </span>
@@ -1001,20 +1002,20 @@ function AiAnalysis() {
                 {result && (
                   <dl className="grid grid-cols-3 gap-2 text-center">
                     <div className="rounded-md border bg-panel p-2">
-                      <dt className="text-[10px] uppercase text-muted-foreground">Confidence</dt>
-                      <dd className="font-mono text-sm font-semibold">
+                      <dt className="text-sm text-muted-foreground">Confidence</dt>
+                      <dd className="font-mono text-base font-semibold">
                         {(result.confidence * 100).toFixed(1)}%
                       </dd>
                     </div>
                     <div className="rounded-md border bg-panel p-2">
-                      <dt className="text-[10px] uppercase text-muted-foreground">Max Severity</dt>
-                      <dd className="font-mono text-sm font-semibold">
+                      <dt className="text-sm text-muted-foreground">Max Severity</dt>
+                      <dd className="font-mono text-base font-semibold">
                         {result.maxSeverityScore || Math.round(result.rawScore * 100)}
                       </dd>
                     </div>
                     <div className="rounded-md border bg-panel p-2">
-                      <dt className="text-[10px] uppercase text-muted-foreground">Inference</dt>
-                      <dd className="font-mono text-sm font-semibold">
+                      <dt className="text-sm text-muted-foreground">Inference</dt>
+                      <dd className="font-mono text-base font-semibold">
                         {result.processingTimeMs} ms
                       </dd>
                     </div>
@@ -1033,7 +1034,7 @@ function AiAnalysis() {
 
           {/* Model Controls & Configuration */}
           <Panel title="AI Architecture & Parameters">
-            <div className="space-y-4 text-xs">
+            <div className="space-y-4 text-sm">
               <div>
                 <div className="mb-2 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-medium">
@@ -1054,7 +1055,7 @@ function AiAnalysis() {
                   }}
                   className="w-full"
                 />
-                <p className="mt-1 text-[11px] text-muted-foreground">
+                <p className="mt-1 text-sm text-muted-foreground">
                   Scores equal to or above {(threshold * 100).toFixed(0)}% trigger violence
                   classification.
                 </p>
@@ -1064,7 +1065,7 @@ function AiAnalysis() {
                 <div className="flex items-center gap-1.5 font-medium text-foreground">
                   <Info className="size-3.5 text-primary" /> Multi-Detection Pipeline
                 </div>
-                <div className="mt-2 space-y-1 font-mono text-[11px] text-muted-foreground">
+                <div className="mt-2 space-y-1 font-mono text-sm text-muted-foreground">
                   <div>· Object Detector: YOLOv8n (COCO, PyTorch)</div>
                   <div>· Pose Estimator: MediaPipe Pose (33 3D joints)</div>
                   <div>· Multi-Object Tracker: ByteTracker + Kalman</div>
@@ -1077,7 +1078,7 @@ function AiAnalysis() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="w-full text-xs gap-1.5 border-critical/40 text-critical hover:bg-critical/10"
+                  className="w-full text-sm gap-1.5 border-critical/40 text-critical hover:bg-critical/10"
                   onClick={() => {
                     const ev = logViolenceEvidence({
                       source: "CAM-014 Lobby (Simulation)",

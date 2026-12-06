@@ -26,6 +26,8 @@ class EventType(str, enum.Enum):
     CAMERA_HEARTBEAT = "CAMERA_HEARTBEAT"
     CAMERA_OFFLINE = "CAMERA_OFFLINE"
     ROLE_CHANGE = "ROLE_CHANGE"
+    BADGE_SWIPE = "BADGE_SWIPE"
+    DEVICE_JOINED_VLAN = "DEVICE_JOINED_VLAN"
 
 
 class AlertSeverity(str, enum.Enum):
@@ -96,3 +98,52 @@ class CyberAlert(Base):
     raw_evidence: Mapped[dict | None] = mapped_column(
         "evidence", JSON().with_variant(JSONB, "postgresql"), nullable=True
     )
+
+
+class PhysicalEvent(Base):
+    """Event raised by the AI video engine (violence, intrusion, motion, ...)."""
+
+    __tablename__ = "physical_events"
+    __table_args__ = (
+        Index("ix_physical_events_cam_ts", "camera_id", "timestamp"),
+        Index("ix_physical_events_zone_ts", "zone", "timestamp"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    camera_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)  # violence, intrusion, motion...
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    score: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)  # AI confidence/severity 0..1
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    incident_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)  # id in the AI incident DB
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="ai_engine")
+
+
+class CameraRegistry(Base):
+    """Which zone and network segment (VLAN) each camera belongs to."""
+
+    __tablename__ = "camera_registry"
+
+    camera_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    zone: Mapped[str] = mapped_column(String(64), nullable=False)
+    vlan: Mapped[str] = mapped_column(String(32), nullable=False)
+    restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class UserAccessProfile(Base):
+    """What each operator is supposed to look at (zones) and when (shift, UTC hours)."""
+
+    __tablename__ = "user_access_profiles"
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    role: Mapped[str] = mapped_column(String(64), nullable=False)
+    authorized_zones: Mapped[list] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=False, default=list
+    )
+    shift_start_hour: Mapped[int] = mapped_column(nullable=False, default=0)
+    shift_end_hour: Mapped[int] = mapped_column(nullable=False, default=24)

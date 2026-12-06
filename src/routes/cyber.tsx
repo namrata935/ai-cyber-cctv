@@ -37,10 +37,9 @@ import {
   KpiCard,
   PageHeader,
   Panel,
-  tooltipStyle,
+  chartColors, tooltipStyle,
   axisProps,
   StatusDot,
-  chartColors,
 } from "@/components/vms/ui";
 import { terminalLines, hourly } from "@/lib/mock-data";
 import { pageHead } from "@/lib/meta";
@@ -198,7 +197,7 @@ function Cyber() {
               {/* Backend Live / Fallback Indicator */}
               <div
                 className={cn(
-                  "flex items-center gap-2 rounded-md border px-3 py-1.5 font-mono text-xs",
+                  "flex items-center gap-2 rounded-md border px-3 py-1.5 font-mono text-sm",
                   backendStatus.online
                     ? "border-success/30 bg-success/10 text-success"
                     : "border-warning/30 bg-warning/10 text-warning"
@@ -209,7 +208,7 @@ function Cyber() {
                 <span className="font-semibold">
                   {backendStatus.online ? "BACKEND CONNECTED" : "OFFLINE FALLBACK MODE"}
                 </span>
-                <span className="text-[10px] opacity-75">
+                <span className="text-sm opacity-75">
                   ({backendStatus.online ? "http://localhost:8001" : "Simulated SOC Telemetry"})
                 </span>
               </div>
@@ -219,7 +218,7 @@ function Cyber() {
                 onClick={loadData}
                 disabled={isLoading}
                 title="Refresh all cybersecurity telemetry"
-                className="flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
               >
                 <RefreshCw className={cn("size-3.5", isLoading && "animate-spin text-primary")} />
                 Sync
@@ -230,7 +229,7 @@ function Cyber() {
       </div>
 
       {/* KPI & Summary Cards */}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
         <KpiCard
           label="Open Alerts"
           value={openCount}
@@ -248,7 +247,7 @@ function Cyber() {
         <KpiCard
           label="Top Suspicious IP"
           value={
-            <span className="font-mono text-sm font-bold text-cyan">
+            <span className="font-mono text-base font-bold text-cyan">
               {topSuspiciousIp.ip_address}
             </span>
           }
@@ -259,7 +258,7 @@ function Cyber() {
         <KpiCard
           label="Top Targeted User"
           value={
-            <span className="font-mono text-sm font-bold text-warning">
+            <span className="font-mono text-base font-bold text-warning">
               {topSuspiciousUser.user_id}
             </span>
           }
@@ -283,7 +282,7 @@ function Cyber() {
             type="button"
             onClick={() => setActiveTab("alerts")}
             className={cn(
-              "flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-medium transition-colors",
+              "flex items-center gap-2 border-b-2 px-4 py-2 text-base font-medium transition-colors",
               activeTab === "alerts"
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:border-border hover:text-foreground"
@@ -291,7 +290,7 @@ function Cyber() {
           >
             <ShieldAlert className="size-4" />
             Live Alerts & Telemetry
-            <span className="rounded-full bg-primary/20 px-1.5 py-0.2 text-[10px] font-mono font-semibold">
+            <span className="rounded-full bg-primary/20 px-1.5 py-0.2 text-sm font-mono font-semibold">
               {alerts.length}
             </span>
           </button>
@@ -300,7 +299,7 @@ function Cyber() {
             type="button"
             onClick={() => setActiveTab("graph")}
             className={cn(
-              "flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-medium transition-colors",
+              "flex items-center gap-2 border-b-2 px-4 py-2 text-base font-medium transition-colors",
               activeTab === "graph"
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:border-border hover:text-foreground"
@@ -309,7 +308,7 @@ function Cyber() {
             <Network className="size-4" />
             Identity & Blast Radius Graph
             {graphData && (
-              <span className="rounded-full bg-cyan/20 px-1.5 py-0.2 text-[10px] font-mono text-cyan">
+              <span className="rounded-full bg-cyan/20 px-1.5 py-0.2 text-sm font-mono text-cyan">
                 {graphData.total_nodes} nodes
               </span>
             )}
@@ -319,7 +318,7 @@ function Cyber() {
             type="button"
             onClick={() => setActiveTab("cameras")}
             className={cn(
-              "flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-medium transition-colors",
+              "flex items-center gap-2 border-b-2 px-4 py-2 text-base font-medium transition-colors",
               activeTab === "cameras"
                 ? "border-primary text-primary"
                 : "border-transparent text-muted-foreground hover:border-border hover:text-foreground"
@@ -329,7 +328,7 @@ function Cyber() {
             Camera Cyber Health
             <span
               className={cn(
-                "rounded-full px-1.5 py-0.2 text-[10px] font-mono",
+                "rounded-full px-1.5 py-0.2 text-sm font-mono",
                 cameraHealth.some((c) => c.status === "tampered")
                   ? "bg-critical/20 text-critical font-bold animate-pulse"
                   : "bg-success/20 text-success"
@@ -353,23 +352,23 @@ function Cyber() {
                   <AreaChart data={telemetryHourlyData}>
                     <defs>
                       <linearGradient id="critGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="var(--critical)" stopOpacity={0.8} />
-                        <stop offset="95%" stopColor="var(--critical)" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="var(--critical)" stopOpacity={0.6} />
+                        <stop offset="95%" stopColor="var(--critical)" stopOpacity={0.03} />
                       </linearGradient>
                       <linearGradient id="warnGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="var(--warning)" stopOpacity={0.8} />
-                        <stop offset="95%" stopColor="var(--warning)" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="var(--warning)" stopOpacity={0.6} />
+                        <stop offset="95%" stopColor="var(--warning)" stopOpacity={0.03} />
                       </linearGradient>
                       <linearGradient id="cyanGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="var(--cyan)" stopOpacity={0.8} />
-                        <stop offset="95%" stopColor="var(--cyan)" stopOpacity={0.0} />
+                        <stop offset="5%" stopColor="var(--cyan)" stopOpacity={0.6} />
+                        <stop offset="95%" stopColor="var(--cyan)" stopOpacity={0.03} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
                     <XAxis dataKey="t" {...axisProps} />
                     <YAxis {...axisProps} />
                     <Tooltip contentStyle={tooltipStyle} />
-                    <Area
+                    <Area isAnimationActive={false}
                       type="monotone"
                       dataKey="critical"
                       stroke="var(--critical)"
@@ -377,7 +376,7 @@ function Cyber() {
                       fill="url(#critGrad)"
                       name="Critical Threats"
                     />
-                    <Area
+                    <Area isAnimationActive={false}
                       type="monotone"
                       dataKey="high"
                       stroke="var(--warning)"
@@ -385,7 +384,7 @@ function Cyber() {
                       fill="url(#warnGrad)"
                       name="High Severity"
                     />
-                    <Area
+                    <Area isAnimationActive={false}
                       type="monotone"
                       dataKey="medium"
                       stroke="var(--cyan)"
@@ -410,12 +409,12 @@ function Cyber() {
                       type="category"
                       {...axisProps}
                       width={100}
-                      tick={{ fill: "var(--foreground)", fontSize: 10 }}
+                      tick={{ fill: "var(--foreground)", fontSize: 11 }}
                     />
                     <Tooltip contentStyle={tooltipStyle} />
-                    <Bar dataKey="count" fill="var(--cyan)" radius={[0, 4, 4, 0]}>
+                    <Bar isAnimationActive={false} dataKey="count" fill="var(--cyan)" radius={[0, 4, 4, 0]}>
                       {ruleChartData.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} />
+                        <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length] ?? "var(--primary)"} />
                       ))}
                     </Bar>
                   </BarChart>
@@ -426,7 +425,7 @@ function Cyber() {
 
           {/* Live Terminal Output Ticker */}
           <Panel title="Live platform event ticker (IDS / Auth / RTSP Handshakes)">
-            <div className="h-32 overflow-hidden rounded-md border bg-terminal p-3 font-mono text-xs leading-6">
+            <div className="h-32 overflow-hidden rounded-md border bg-terminal p-3 font-mono text-sm leading-6">
               {lines.map(({ id, l }) => (
                 <p
                   key={id}
@@ -465,7 +464,7 @@ function Cyber() {
           <Panel
             title="Interactive Identity & Device Forensics Graph"
             action={
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-mono text-sm text-muted-foreground">
                 NetworkX / PostgreSQL Ingest Graph
               </span>
             }
@@ -490,7 +489,7 @@ function Cyber() {
           <Panel
             title="Camera Cyber Health & Heartbeat Monitor"
             action={
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-mono text-sm text-muted-foreground">
                 3-min timeout detection
               </span>
             }

@@ -22,5 +22,13 @@ class Settings(BaseSettings):
     rule_privilege_abuse_threshold: int = 3
     rule_camera_heartbeat_timeout_seconds: int = 180  # 3 minutes
 
+    # Cyber-physical correlation
+    correlation_window_seconds: int = 300  # cyber + physical signals this close are fused
+    correlation_multiplier: float = 1.5
+    risk_half_life_hours: float = 6.0
+    story_gap_seconds: int = 900
+    playbook_window_seconds: int = 900
+    insider_mass_download_threshold: int = 3
+
 
 settings = Settings()

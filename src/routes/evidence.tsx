@@ -83,80 +83,52 @@ function Evidence() {
         subtitle="Immutable forensic artifacts · SHA-256 chain of custody · Stored in vms_security.db"
         actions={
           <div className="flex items-center gap-2">
-            <span className="hidden sm:inline-flex items-center gap-1.5 rounded border border-primary/40 bg-primary/10 px-2.5 py-1 font-mono text-xs text-primary">
+            <span className="hidden sm:inline-flex items-center gap-1.5 rounded border border-primary/40 bg-primary/10 px-2.5 py-1 font-mono text-sm text-primary">
               <Database className="size-3.5" /> vms_security.db
             </span>
             <Button
               variant="outline"
               size="sm"
               onClick={handleDownloadDb}
-              className="text-xs gap-1.5 font-mono"
+              className="text-sm gap-1.5 font-mono"
             >
               <Download className="size-3.5" /> Export .db
             </Button>
           </div>
         }
       />
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Panel className="xl:col-span-2">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs uppercase tracking-wider text-muted-foreground">
-                <tr className="border-b">
-                  {["Evidence", "Incident", "File", "Timestamp", "SHA-256", "Status"].map((h) => (
-                    <th key={h} className="px-3 py-2 font-medium">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((e) => {
-                  const ok = checked[e.id] ?? e.verified;
-                  return (
-                    <tr
-                      key={e.id}
-                      onClick={() => setSel(e)}
-                      className={cn(
-                        "cursor-pointer border-b border-border/50 hover:bg-accent/50 transition-colors",
-                        sel.id === e.id && "bg-accent/60"
-                      )}
-                    >
-                      <td className="px-3 py-2.5 font-mono text-xs text-cyan">{e.id}</td>
-                      <td className="px-3 py-2.5 font-mono text-xs">{e.incident}</td>
-                      <td className="px-3 py-2.5">
-                        <span className="flex items-center gap-1.5 text-xs">
-                          {e.kind === "Video" ? (
-                            <Film className="size-3.5 text-primary" />
-                          ) : (
-                            <ImageIcon className="size-3.5 text-cyan" />
-                          )}
-                          {e.file}
-                          {e.snapshotData && (
-                            <span className="rounded bg-critical/15 px-1 font-mono text-[9px] font-semibold text-critical">
-                              LIVE
-                            </span>
-                          )}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{e.time}</td>
-                      <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">
-                        {e.hash.slice(0, 12)}…
-                      </td>
-                      <td className="px-3 py-2.5 text-xs">
-                        {ok ? (
-                          <span className="text-success font-medium">Verified</span>
-                        ) : (
-                          <span className="text-critical font-medium">Mismatch</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="min-w-0 space-y-3">
+          {items.map((e) => {
+            const ok = checked[e.id] ?? e.verified;
+            return (
+              <button
+                key={e.id}
+                onClick={() => setSel(e)}
+                className={cn(
+                  "flex w-full items-center gap-5 rounded-2xl border bg-white/[0.025] p-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:bg-white/[0.05]",
+                  sel.id === e.id && "border-primary/60 bg-white/[0.06]",
+                )}
+              >
+                <span className={cn("flex size-14 shrink-0 items-center justify-center rounded-2xl", e.kind === "Video" ? "bg-primary/15 text-primary" : "bg-cyan/15 text-cyan")}>
+                  {e.kind === "Video" ? <Film className="size-6" /> : <ImageIcon className="size-6" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-3">
+                    <span className="font-mono text-[1.02rem] text-cyan">{e.id}</span>
+                    <span className="font-mono text-base text-muted-foreground">{e.incident}</span>
+                    {e.snapshotData && <span className="rounded-full bg-critical/15 px-2.5 py-0.5 font-mono text-[0.8rem] font-semibold text-critical">LIVE</span>}
+                  </span>
+                  <span className="mt-1 block truncate text-[1.2rem] font-semibold tracking-[-0.02em]">{e.file}</span>
+                  <span className="mt-0.5 block truncate font-mono text-[0.95rem] text-muted-foreground">{e.time} · {e.hash.slice(0, 12)}…</span>
+                </span>
+                <span className={cn("inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-1.5 text-[0.95rem] font-medium", ok ? "border-success/35 bg-success/10 text-success" : "border-critical/40 bg-critical/15 text-critical")}>
+                  {ok ? "Verified" : "Mismatch"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
         <Panel title={`Preview · ${sel.id}`}>
           {sel.snapshotData ? (
@@ -166,7 +138,7 @@ function Evidence() {
                 alt={sel.file}
                 className="size-full object-contain"
               />
-              <span className="absolute left-2 top-2 flex items-center gap-1 rounded bg-critical/90 px-1.5 py-0.5 font-mono text-[10px] text-destructive-foreground">
+              <span className="absolute left-2 top-2 flex items-center gap-1 rounded bg-critical/90 px-1.5 py-0.5 font-mono text-sm text-destructive-foreground">
                 ● AI EVIDENCE CAPTURED
               </span>
             </div>
@@ -179,7 +151,7 @@ function Evidence() {
               {sel.tags.map((t) => (
                 <span
                   key={t}
-                  className="rounded bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary"
+                  className="rounded bg-primary/10 px-2 py-0.5 font-mono text-sm text-primary"
                 >
                   {t}
                 </span>
@@ -187,18 +159,18 @@ function Evidence() {
             </div>
           )}
 
-          <dl className="mt-4 space-y-2 text-sm">
+          <dl className="mt-4 space-y-2 text-base">
             <div>
-              <dt className="text-xs text-muted-foreground">Incident ID</dt>
-              <dd className="font-mono text-xs font-semibold text-cyan">{sel.incident}</dd>
+              <dt className="text-sm text-muted-foreground">Incident ID</dt>
+              <dd className="font-mono text-sm font-semibold text-cyan">{sel.incident}</dd>
             </div>
             <div>
-              <dt className="text-xs text-muted-foreground">Captured Timestamp</dt>
-              <dd className="font-mono text-xs">{sel.time}</dd>
+              <dt className="text-sm text-muted-foreground">Captured Timestamp</dt>
+              <dd className="font-mono text-sm">{sel.time}</dd>
             </div>
             <div>
-              <dt className="text-xs text-muted-foreground">Forensic SHA-256 Digest</dt>
-              <dd className="break-all rounded bg-terminal p-2 font-mono text-[11px] text-cyan border border-border/40">
+              <dt className="text-sm text-muted-foreground">Forensic SHA-256 Digest</dt>
+              <dd className="break-all rounded bg-terminal p-2 font-mono text-sm text-cyan border border-border/40">
                 {sel.hash}
               </dd>
             </div>

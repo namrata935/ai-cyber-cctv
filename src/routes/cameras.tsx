@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Plus, Eye, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, StatusDot, VideoPlaceholder } from "@/components/vms/ui";
+import { PHOTO_CREDITS } from "@/components/vms/fx";
 import { cameras as seed, type Camera } from "@/lib/mock-data";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,26 +34,27 @@ function Cameras() {
   return (
     <>
       <PageHeader title="Camera Management" subtitle={`${list.filter((c) => c.online).length} of ${list.length} cameras online`}
-        actions={<Button onClick={() => setAdding(true)}><Plus className="size-4" /> Add Camera</Button>} />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        actions={<Button onClick={() => setAdding(true)}><Plus className="size-5" /> Add camera</Button>} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {list.map((c) => (
-          <div key={c.id} className="panel p-3">
-            <VideoPlaceholder label={`${c.id} · ${c.fps} FPS`} offline={!c.online} />
-            <div className="mt-3 flex items-start justify-between">
-              <div>
-                <p className="text-sm font-medium">{c.name}</p>
-                <p className="text-xs text-muted-foreground">{c.location}</p>
-                <p className="mt-1 font-mono text-[11px] text-cyan">{c.id} · {c.source}</p>
+          <div key={c.id} className="panel lift p-3">
+            <VideoPlaceholder label={`${c.id} · ${c.fps} FPS`} name={c.name} offline={!c.online} />
+            <div className="mt-3 flex items-start justify-between gap-3 px-1">
+              <div className="min-w-0">
+                <p className="truncate text-[1.05rem] font-semibold tracking-[-0.02em]">{c.name}</p>
+                <p className="mt-0.5 text-[0.9rem] text-muted-foreground">{c.location}</p>
+                <p className="mt-1.5 font-mono text-[0.85rem] text-cyan">{c.id} · {c.source}</p>
               </div>
-              <span className="flex items-center gap-1.5 text-xs"><StatusDot tone={c.online ? "success" : "critical"} />{c.online ? "Online" : "Offline"}</span>
+              <span className={cn("flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[0.85rem] font-medium", c.online ? "border-success/35 bg-success/10 text-success" : "border-critical/35 bg-critical/10 text-critical")}><StatusDot tone={c.online ? "success" : "critical"} />{c.online ? "Online" : "Offline"}</span>
             </div>
-            <div className="mt-3 flex gap-2">
-              <Button size="sm" variant="secondary" className="flex-1" onClick={() => setViewing(c)}><Eye className="size-3.5" /> View</Button>
-              <Button size="sm" variant="ghost" onClick={() => { setList((l) => l.filter((x) => x.id !== c.id)); toast(`${c.id} removed`); }} aria-label="Remove"><Trash2 className="size-3.5 text-critical" /></Button>
+            <div className="mt-3 flex gap-2 px-1 pb-1">
+              <Button variant="secondary" className="flex-1" onClick={() => setViewing(c)}><Eye className="size-4" /> View feed</Button>
+              <Button variant="ghost" size="icon" onClick={() => { setList((l) => l.filter((x) => x.id !== c.id)); toast(`${c.id} removed`); }} aria-label={`Remove ${c.name}`}><Trash2 className="size-4 text-critical" /></Button>
             </div>
           </div>
         ))}
       </div>
+      <p className="mt-10 max-w-4xl text-sm leading-relaxed text-muted-foreground">{PHOTO_CREDITS}</p>
 
       <Dialog open={adding} onOpenChange={setAdding}>
         <DialogContent>
@@ -78,7 +80,7 @@ function Cameras() {
         <DialogContent className="sm:max-w-2xl">
           {viewing && (<>
             <DialogHeader><DialogTitle>{viewing.name} <span className="font-mono text-sm text-cyan">{viewing.id}</span></DialogTitle></DialogHeader>
-            <VideoPlaceholder label={`LIVE · ${viewing.id}`} offline={!viewing.online} />
+            <VideoPlaceholder label={`LIVE · ${viewing.id}`} name={viewing.name} offline={!viewing.online} />
             <p className="text-sm text-muted-foreground">{viewing.location} · {viewing.source} · {viewing.fps} FPS</p>
           </>)}
         </DialogContent>

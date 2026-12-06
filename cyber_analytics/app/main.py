@@ -5,8 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.database import SessionLocal, engine
 from app.middleware import SecurityEventMiddleware
 from app.models import Base
-from app.routers import alerts, events, graph, vms_hooks
-from app.seed import seed_database_if_empty
+from app.routers import alerts, correlation, events, graph, vms_hooks
+from app.seed import seed_correlation_if_empty, seed_database_if_empty
 
 
 @asynccontextmanager
@@ -17,6 +17,7 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_database_if_empty(db)
+        seed_correlation_if_empty(db)
     finally:
         db.close()
     yield
@@ -45,6 +46,7 @@ app.add_middleware(
 app.include_router(events.router)
 app.include_router(alerts.router)
 app.include_router(graph.router)
+app.include_router(correlation.router)
 app.include_router(vms_hooks.router)
 
 

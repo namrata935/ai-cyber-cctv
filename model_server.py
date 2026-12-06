@@ -97,6 +97,40 @@ def model_status():
     })
 
 
+CYBER_API_URL = os.environ.get("CYBER_API_URL", "http://localhost:8001/api/v1")
+CYBER_ADMIN_KEY = os.environ.get("CYBER_ADMIN_API_KEY", "dev-admin-key")
+
+
+def forward_to_cyber(camera_id: str, event_type: str, severity: str, score: float,
+                     description: str, incident_ref: str) -> None:
+    """Send an AI detection to the cyber-analytics service so it can be correlated with
+    logins, badge swipes and camera health. Best effort: never blocks or fails detection."""
+    import json
+    import threading
+    import urllib.request
+
+    sev = str(severity).lower()
+    payload = {
+        "camera_id": camera_id,
+        "event_type": str(event_type).lower().replace(" ", "_"),
+        "severity": sev if sev in ("low", "medium", "high", "critical") else "medium",
+        "score": max(0.0, min(float(score), 1.0)),
+        "description": description,
+        "incident_ref": incident_ref,
+    }
+
+    def _post():
+        try:
+            req = urllib.request.Request(
+                f"{CYBER_API_URL}/physical-events", data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json", "X-Admin-Key": CYBER_ADMIN_KEY}, method="POST")
+            urllib.request.urlopen(req, timeout=2).read()
+        except Exception as exc:  # cyber service offline is fine
+            logger.debug("cyber forward skipped: %s", exc)
+
+    threading.Thread(target=_post, daemon=True).start()
+
+
 @app.route("/api/model/metrics", methods=["GET"])
 def model_metrics():
     """Returns validation metrics computed from ai_engine.training.evaluate."""
@@ -139,6 +173,49 @@ def download_db_file():
     return jsonify({"error": "Database file not found"}), 404
 
 
+# --- Authentication (users live in the same vms_security.db) ---
+
+def _bearer_token() -> str | None:
+    header = request.headers.get("Authorization", "")
+    return header[7:].strip() if header.lower().startswith("bearer ") else None
+
+
+@app.route("/api/auth/register", methods=["POST"])
+def auth_register():
+    data = request.get_json(silent=True) or {}
+    try:
+        user = vms_db.create_user(data.get("username", ""), data.get("email", ""),
+                                  data.get("fullName", ""), data.get("password", ""))
+        session = vms_db.login(user["username"], data.get("password", ""))
+        return jsonify({"status": "success", **session}), 201
+    except vms_db.AuthError as e:
+        return jsonify({"status": "error", "message": e.message}), e.status
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    data = request.get_json(silent=True) or {}
+    try:
+        session = vms_db.login(data.get("username", ""), data.get("password", ""))
+        return jsonify({"status": "success", **session})
+    except vms_db.AuthError as e:
+        return jsonify({"status": "error", "message": e.message}), e.status
+
+
+@app.route("/api/auth/me", methods=["GET"])
+def auth_me():
+    user = vms_db.get_user_for_token(_bearer_token())
+    if not user:
+        return jsonify({"status": "error", "message": "Not signed in."}), 401
+    return jsonify({"status": "success", "user": user})
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def auth_logout():
+    vms_db.logout(_bearer_token())
+    return jsonify({"status": "success"})
+
+
 @app.route("/api/model/predict", methods=["POST"])
 def predict():
     """
@@ -177,6 +254,12 @@ def predict():
                 "description": result.get("threatType", "Automated threat detected"),
                 "evidenceRef": f"EV-{int(time.time() * 1000) % 100000}"
             })
+            forward_to_cyber(
+                (request.get_json(silent=True) or {}).get("cameraId", "CAM-014"),
+                first_inc.get("type", result.get("threatType", "violence")),
+                result.get("severity", "High"),
+                float(result.get("maxSeverityScore", 85)) / 100.0,
+                result.get("threatType", "Automated threat detected"), inc_id)
 
             if annotated_b64:
                 vms_db.insert_evidence({
@@ -252,6 +335,10 @@ def analyze_single_frame():
                     "description": violence_inc.get("description", "Live single frame incident"),
                     "evidenceRef": f"EV-{int(time.time() * 1000) % 100000}"
                 })
+                forward_to_cyber(
+                    data.get("cameraId", "CAM-014"), violence_inc.get("type", "live_threat"),
+                    violence_inc.get("severity", "High"), float(violence_inc.get("severityScore", 80)) / 100.0,
+                    violence_inc.get("description", "Live single frame incident"), inc_id)
                 vms_db.insert_evidence({
                     "file": f"live_threat_{int(time.time())}.jpg",
                     "incident": inc_id,

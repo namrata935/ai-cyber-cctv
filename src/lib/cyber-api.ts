@@ -726,3 +726,131 @@ export async function fetchCameraCyberHealth(liveAlerts?: CyberAlert[]): Promise
   });
 }
 
+
+// ============================================================================
+// CYBER-PHYSICAL CORRELATION (live backend only — no mock fallback)
+// ============================================================================
+
+export type Domain = "cyber" | "physical" | "access";
+
+export interface TimelineEntry {
+  id: string;
+  timestamp: string;
+  domain: Domain;
+  kind: string;
+  title: string;
+  detail: string;
+  severity: AlertSeverity;
+  camera_id: string | null;
+  zone: string | null;
+  user_id: string | null;
+}
+
+export interface Story {
+  id: string;
+  start: string;
+  end: string;
+  duration_seconds: number;
+  severity: AlertSeverity;
+  cross_domain: boolean;
+  headline: string;
+  users: string[];
+  cameras: string[];
+  zones: string[];
+  entries: TimelineEntry[];
+}
+
+export interface TimelineResponse {
+  hours: number;
+  story_count: number;
+  cross_domain_count: number;
+  stories: Story[];
+}
+
+export interface RiskRow {
+  entity_type: "user" | "camera" | "zone";
+  entity_id: string;
+  score: number;
+  level: AlertSeverity;
+  correlated: boolean;
+  cyber_signals: number;
+  physical_signals: number;
+  top_reasons: string[];
+}
+
+export interface RiskResponse {
+  hours: number;
+  user: RiskRow[];
+  camera: RiskRow[];
+  zone: RiskRow[];
+}
+
+export interface PlaybookDef {
+  id: string;
+  name: string;
+  severity: AlertSeverity;
+  description: string;
+  conditions: string[];
+}
+
+export interface PlaybookHit {
+  playbook_id: string;
+  name: string;
+  severity: AlertSeverity;
+  camera_id: string | null;
+  zone: string | null;
+  user_id: string | null;
+  conditions: { condition: string; met: boolean; evidence: unknown }[];
+  first_seen: string;
+  last_seen: string;
+  narrative: string;
+  alert_created?: boolean;
+}
+
+export interface PlaybooksResponse {
+  playbooks: PlaybookDef[];
+  hits: PlaybookHit[];
+}
+
+export interface InsiderUser {
+  user_id: string;
+  role: string | null;
+  authorized_zones: string[];
+  score: number;
+  level: AlertSeverity;
+  flags: string[];
+  views: number;
+  downloads: number;
+  denied: number;
+  out_of_scope_views: number;
+  out_of_scope_downloads: number;
+  off_shift_accesses: number;
+  distinct_cameras: number;
+  flagged_accesses: {
+    timestamp: string;
+    action: "view" | "download";
+    camera_id: string | null;
+    zone: string | null;
+    video_id: string | null;
+    reasons: string[];
+  }[];
+}
+
+async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetchWithTimeout(
+    `${BACKEND_BASE_URL}${path}`,
+    { ...init, headers: { "X-Admin-Key": ADMIN_API_KEY, Accept: "application/json" } },
+    5000,
+  );
+  if (!res.ok) throw new Error(`${path} returned HTTP ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+export const fetchTimeline = (hours = 24, crossDomainOnly = false) =>
+  getJson<TimelineResponse>(`/correlation/timeline?hours=${hours}&cross_domain_only=${crossDomainOnly}`);
+export const fetchRiskScores = (hours = 24) => getJson<RiskResponse>(`/risk/scores?hours=${hours}`);
+export const fetchPlaybooks = () => getJson<PlaybooksResponse>(`/playbooks?window_seconds=3600`);
+export const runPlaybooks = () =>
+  getJson<{ hits: PlaybookHit[]; alerts_created: number }>(`/playbooks/evaluate?window_seconds=3600`, { method: "POST" });
+export const fetchInsiderUsers = (days = 7) =>
+  getJson<{ days: number; users: InsiderUser[] }>(`/insider/users?days=${days}`);

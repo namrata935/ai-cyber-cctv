@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect } from "react";
+import { Count } from "@/components/vms/fx";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   Search,
@@ -167,150 +168,100 @@ export function Incidents() {
         title="Live Incidents"
         subtitle={`${rows.length} incidents match current filters · SHA-256 Ledger · Stored in vms_security.db`}
         actions={
-          <span className="inline-flex items-center gap-1.5 rounded border border-cyan/40 bg-cyan/10 px-2.5 py-1 font-mono text-xs text-cyan">
-            <Database className="size-3.5" /> SQLite: vms_security.db
+          <span className="inline-flex items-center gap-2 rounded-full border border-cyan/40 bg-cyan/10 px-4 py-2 font-mono text-[0.95rem] text-cyan">
+            <Database className="size-4" /> SQLite: vms_security.db
           </span>
         }
       />
 
-      <Panel>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="relative min-w-60 flex-1">
-            <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-            <Input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search ID, type, source, SHA-256 hash…"
-              className="pl-9"
-            />
+      <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          { l: "Open", v: data.filter((d) => d.status === "Open").length, c: "text-warning" },
+          { l: "Investigating", v: data.filter((d) => d.status === "Investigating").length, c: "text-primary" },
+          { l: "Critical", v: data.filter((d) => d.severity === "Critical").length, c: "text-critical" },
+          { l: "Tampered records", v: data.filter((d) => d.tampered).length, c: data.some((d) => d.tampered) ? "text-critical" : "text-success" },
+        ].map((st) => (
+          <div key={st.l} className="panel p-6">
+            <p className="text-[1.05rem] text-muted-foreground">{st.l}</p>
+            <p className={cn("mt-3 text-[2.4rem] font-semibold leading-none tracking-[-0.045em]", st.c)}><Count to={st.v} /></p>
           </div>
+        ))}
+      </div>
 
-          <div className="flex rounded-md border p-0.5">
-            {kinds.map((k) => (
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative min-w-56 flex-1">
+          <Search className="absolute left-5 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search ID, type, source or SHA-256 hash" className="h-12 rounded-full pl-12 text-[1.05rem]" />
+        </div>
+        <div className="flex rounded-full border bg-white/[0.04] p-1">
+          {kinds.map((k) => (
+            <button key={k} onClick={() => setKind(k)} className={cn("h-10 rounded-full px-4 text-[1.02rem] font-medium transition-colors", kind === k ? "bg-primary text-primary-foreground shadow-[0_6px_20px_-8px_var(--primary)]" : "text-muted-foreground hover:text-foreground")}>{k}</button>
+          ))}
+        </div>
+        <Select value={sev} onValueChange={setSev}>
+          <SelectTrigger className="h-12 w-44 rounded-full px-5 text-[1.05rem]"><SelectValue /></SelectTrigger>
+          <SelectContent>{["All", "Low", "Medium", "High", "Critical"].map((s) => <SelectItem key={s} value={s}>{s === "All" ? "All severities" : s}</SelectItem>)}</SelectContent>
+        </Select>
+        <Select value={integrityFilter} onValueChange={(v) => setIntegrityFilter(v as (typeof integrityFilters)[number])}>
+          <SelectTrigger className="h-12 w-44 rounded-full px-5 text-[1.05rem]"><SelectValue /></SelectTrigger>
+          <SelectContent>{integrityFilters.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
+        </Select>
+      </div>
+
+      <ul className="space-y-3">
+        {rows.map((i) => {
+          const hot = i.severity === "Critical" || i.severity === "High";
+          const bar = hot ? "bg-critical" : i.severity === "Medium" ? "bg-warning" : "bg-success";
+          return (
+            <li key={i.id}>
               <button
-                key={k}
-                onClick={() => setKind(k)}
+                onClick={() => setSel(i)}
                 className={cn(
-                  "rounded px-3 py-1.5 text-xs font-medium transition-colors",
-                  kind === k
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
+                  "group flex w-full flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl 2xl:flex-nowrap border bg-white/[0.025] px-5 py-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:bg-white/[0.05]",
+                  sel?.id === i.id && "border-primary/60 bg-white/[0.06]",
+                  i.tampered && "border-critical/40 bg-critical/[0.05]",
                 )}
               >
-                {k}
+                <span className={cn("h-14 w-1.5 shrink-0 rounded-full", bar)} />
+                <span className="min-w-0 flex-1 basis-56">
+                  <span className="flex items-center gap-3">
+                    <span className="font-mono text-[1.02rem] text-cyan">{i.id}</span>
+                    <span className="rounded-full border px-3 py-0.5 text-[0.9rem] text-muted-foreground">{i.kind}</span>
+                  </span>
+                  <span className="mt-1.5 block truncate text-[1.3rem] font-semibold tracking-[-0.02em]">{i.type}</span>
+                  <span className="mt-0.5 block truncate text-[1.02rem] text-muted-foreground">{i.source} · <span className="font-mono text-[0.95rem]">{i.time}</span></span>
+                </span>
+                <span className="flex w-28 shrink-0 flex-col gap-1.5">
+                  <span className="flex items-baseline justify-between text-[0.95rem] text-muted-foreground"><span>Risk</span><span className="font-mono text-[1.15rem] font-semibold text-foreground">{i.risk}</span></span>
+                  <span className="h-2 rounded-full bg-white/[0.07]"><span className={cn("block h-full rounded-full", bar)} style={{ width: `${Math.min(100, (i.risk / 140) * 100)}%` }} /></span>
+                </span>
+                <SeverityBadge severity={i.severity} />
+                {i.tampered ? (
+                  <span className="inline-flex items-center gap-2 rounded-full border border-critical/40 bg-critical/15 px-3.5 py-1.5 text-[0.95rem] font-semibold text-critical"><ShieldAlert className="size-4" /> Tampered</span>
+                ) : (
+                  <span className="inline-flex items-center gap-2 rounded-full border border-success/35 bg-success/10 px-3.5 py-1.5 text-[0.95rem] font-medium text-success"><ShieldCheck className="size-4" /> Verified</span>
+                )}
+                <span className={cn("w-28 shrink-0 rounded-full px-3.5 py-1.5 text-center text-[0.95rem] font-medium", i.status === "Open" ? "bg-warning/12 text-warning" : i.status === "Investigating" ? "bg-primary/15 text-primary" : "bg-white/[0.06] text-muted-foreground")}>{i.status}</span>
               </button>
-            ))}
-          </div>
-
-          <Select value={sev} onValueChange={setSev}>
-            <SelectTrigger className="w-36">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {["All", "Low", "Medium", "High", "Critical"].map((s) => (
-                <SelectItem key={s} value={s}>
-                  {s === "All" ? "All severities" : s}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={integrityFilter}
-            onValueChange={(v) => setIntegrityFilter(v as (typeof integrityFilters)[number])}
-          >
-            <SelectTrigger className="w-40 font-mono text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {integrityFilters.map((f) => (
-                <SelectItem key={f} value={f} className="text-xs">
-                  {f}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs uppercase tracking-wider text-muted-foreground">
-              <tr className="border-b">
-                {[
-                  "ID",
-                  "Timestamp",
-                  "Event",
-                  "Type",
-                  "Source",
-                  "Severity",
-                  "Risk",
-                  "Integrity Seal",
-                  "Status",
-                ].map((h) => (
-                  <th key={h} className="px-3 py-2 font-medium">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((i) => (
-                <tr
-                  key={i.id}
-                  onClick={() => setSel(i)}
-                  className={cn(
-                    "cursor-pointer border-b border-border/50 hover:bg-accent/50 transition-colors",
-                    sel?.id === i.id && "bg-accent/60"
-                  )}
-                >
-                  <td className="px-3 py-2.5 font-mono text-xs text-cyan">{i.id}</td>
-                  <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{i.time}</td>
-                  <td className="px-3 py-2.5 font-medium">{i.type}</td>
-                  <td className="px-3 py-2.5 text-xs">{i.kind}</td>
-                  <td className="px-3 py-2.5 text-xs text-muted-foreground">{i.source}</td>
-                  <td className="px-3 py-2.5">
-                    <SeverityBadge severity={i.severity} />
-                  </td>
-                  <td className="px-3 py-2.5 font-mono">{i.risk}</td>
-                  <td className="px-3 py-2.5">
-                    {i.tampered ? (
-                      <span className="inline-flex items-center gap-1.5 rounded border border-critical/30 bg-critical/15 px-2 py-0.5 text-xs font-semibold text-critical">
-                        <ShieldAlert className="size-3.5" /> Tampered
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded border border-success/30 bg-success/15 px-2 py-0.5 text-xs font-medium text-success">
-                        <ShieldCheck className="size-3.5" /> Verified
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 text-xs">{i.status}</td>
-                </tr>
-              ))}
-              {rows.length === 0 && (
-                <tr>
-                  <td colSpan={9} className="py-10 text-center text-muted-foreground">
-                    No incidents match current filters.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
+            </li>
+          );
+        })}
+        {rows.length === 0 && <li className="panel p-10 text-center text-xl text-muted-foreground">No incidents match current filters.</li>}
+      </ul>
 
       <Sheet open={!!sel} onOpenChange={(o) => !o && setSel(null)}>
-        <SheetContent className="sm:max-w-lg overflow-y-auto max-h-screen">
+        <SheetContent className="sm:max-w-xl overflow-y-auto max-h-screen">
           {sel && (
             <>
               <SheetHeader>
                 <div className="flex items-center justify-between">
                   <SheetTitle className="font-mono text-lg text-cyan">{sel.id}</SheetTitle>
                   {sel.tampered ? (
-                    <span className="inline-flex items-center gap-1 rounded bg-critical/20 px-2 py-0.5 font-mono text-xs text-critical">
+                    <span className="inline-flex items-center gap-1 rounded bg-critical/20 px-2 py-0.5 font-mono text-sm text-critical">
                       <ShieldAlert className="size-3.5" /> TAMPER DETECTED
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded bg-success/20 px-2 py-0.5 font-mono text-xs text-success">
+                    <span className="inline-flex items-center gap-1 rounded bg-success/20 px-2 py-0.5 font-mono text-sm text-success">
                       <ShieldCheck className="size-3.5" /> CHAIN VERIFIED
                     </span>
                   )}
@@ -329,12 +280,12 @@ export function Incidents() {
                     ["Status", sel.status],
                   ].map(([k, v]) => (
                     <div key={k as string}>
-                      <dt className="text-xs text-muted-foreground">{k}</dt>
+                      <dt className="text-sm text-muted-foreground">{k}</dt>
                       <dd className="font-medium">{v}</dd>
                     </div>
                   ))}
                   <div>
-                    <dt className="text-xs text-muted-foreground">Severity</dt>
+                    <dt className="text-sm text-muted-foreground">Severity</dt>
                     <dd>
                       <SeverityBadge severity={sel.severity} />
                     </dd>
@@ -343,7 +294,7 @@ export function Incidents() {
 
                 {/* Incident description */}
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  <label className="text-sm font-medium text-muted-foreground">
                     Incident Description
                   </label>
                   <p
@@ -359,19 +310,19 @@ export function Incidents() {
                 </div>
 
                 {/* Forensic Cryptographic Seal & Ledger Card */}
-                <div className="rounded-lg border border-cyan/20 bg-terminal/70 p-3.5 space-y-3 font-mono text-xs">
+                <div className="rounded-lg border border-cyan/20 bg-terminal/70 p-3.5 space-y-3 font-mono text-sm">
                   <div className="flex items-center justify-between border-b border-border/40 pb-2">
                     <div className="flex items-center gap-1.5 font-semibold text-cyan">
                       <Lock className="size-3.5" /> Forensic Cryptographic Seal
                     </div>
-                    <span className="rounded bg-cyan/10 px-1.5 py-0.5 text-[10px] text-cyan">
+                    <span className="rounded bg-cyan/10 px-1.5 py-0.5 text-sm text-cyan">
                       SHA-256 + Ed25519
                     </span>
                   </div>
 
                   {/* SHA-256 Digest */}
                   <div>
-                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <div className="flex items-center justify-between text-sm text-muted-foreground">
                       <span>Content Digest (SHA-256)</span>
                       <button
                         onClick={() => handleCopyHash(sel.hash)}
@@ -385,32 +336,32 @@ export function Incidents() {
                         <span>{copiedHash ? "Copied" : "Copy"}</span>
                       </button>
                     </div>
-                    <div className="mt-1 break-all rounded bg-background/80 p-2 text-[11px] text-cyan border border-border/40">
+                    <div className="mt-1 break-all rounded bg-background/80 p-2 text-sm text-cyan border border-border/40">
                       {sel.hash}
                     </div>
                   </div>
 
                   {/* Previous Block Hash */}
                   <div>
-                    <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                    <span className="text-sm text-muted-foreground flex items-center gap-1">
                       <History className="size-3" /> Previous Block Hash (Ledger Link)
                     </span>
-                    <div className="mt-1 truncate rounded bg-background/80 p-1.5 text-[11px] text-muted-foreground border border-border/40">
+                    <div className="mt-1 truncate rounded bg-background/80 p-1.5 text-sm text-muted-foreground border border-border/40">
                       {sel.prevHash}
                     </div>
                   </div>
 
                   {/* Edge Signature */}
                   <div>
-                    <span className="text-[11px] text-muted-foreground">Edge Signature Seal</span>
-                    <div className="mt-1 truncate rounded bg-background/80 p-1.5 text-[11px] text-muted-foreground border border-border/40">
+                    <span className="text-sm text-muted-foreground">Edge Signature Seal</span>
+                    <div className="mt-1 truncate rounded bg-background/80 p-1.5 text-sm text-muted-foreground border border-border/40">
                       {sel.signature}
                     </div>
                   </div>
 
                   {/* Evidence Link */}
                   {sel.evidenceRef && (
-                    <div className="flex items-center justify-between pt-1 text-xs">
+                    <div className="flex items-center justify-between pt-1 text-sm">
                       <span className="text-muted-foreground">Forensic Evidence File:</span>
                       <Link
                         to="/evidence"
@@ -440,7 +391,7 @@ export function Incidents() {
 
                     <Button
                       variant={sel.tampered ? "outline" : "destructive"}
-                      className="flex-1 text-xs"
+                      className="flex-1 text-sm"
                       onClick={toggleTamperSimulation}
                     >
                       {sel.tampered ? (
@@ -456,11 +407,11 @@ export function Incidents() {
                   </div>
 
                   {sel.tampered && (
-                    <div className="rounded-md border border-critical/40 bg-critical/10 p-2.5 text-xs text-critical">
+                    <div className="rounded-md border border-critical/40 bg-critical/10 p-2.5 text-sm text-critical">
                       <p className="font-semibold flex items-center gap-1">
                         <AlertTriangle className="size-3.5" /> Tamper Detection Active
                       </p>
-                      <p className="mt-1 text-[11px] text-critical/90">
+                      <p className="mt-1 text-sm text-critical/90">
                         The incident payload was modified, but the registered SHA-256 digest remains
                         fixed. Click <strong>Verify SHA-256 Integrity</strong> to observe how the
                         cryptographic checksum catches unauthorized changes immediately.
@@ -471,7 +422,7 @@ export function Incidents() {
 
                 {/* Incident Status Workflow */}
                 <div className="border-t pt-3">
-                  <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-2">
+                  <label className="text-sm font-medium text-muted-foreground block mb-2">
                     Operator Workflow Action
                   </label>
                   <div className="flex gap-2">

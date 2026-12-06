@@ -12,6 +12,16 @@ from app.models import CyberAlert, EventType, SecurityEvent
 from app.privacy import device_fingerprint, hmac_hex, mask_ip, sanitize_metadata
 
 
+_PLAYBOOK_TRIGGERS = {
+    EventType.CAMERA_OFFLINE.value,
+    EventType.DEVICE_JOINED_VLAN.value,
+    EventType.BADGE_SWIPE.value,
+    EventType.LOGIN_SUCCESS.value,
+    EventType.LOGIN_FAILED.value,
+    EventType.VIDEO_DOWNLOAD.value,
+}
+
+
 def persist_alert(db: Session, alert: Alert) -> CyberAlert:
     """Persist an in-memory Alert dataclass instance into the cyber_alerts table."""
     severity_val = alert.severity.value if isinstance(alert.severity, Severity) else str(alert.severity)
@@ -84,6 +94,10 @@ def log_security_event(
             for a in alerts:
                 persist_alert(db, a)
         setattr(row, "_triggered_alerts", alerts)
+        if event_type_value in _PLAYBOOK_TRIGGERS:
+            from app.correlation.playbooks import run_playbooks_safely
+
+            run_playbooks_safely(db)
     else:
         setattr(row, "_triggered_alerts", [])
 

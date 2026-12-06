@@ -97,7 +97,7 @@ export function CyberAlertsFeed({
       <div className="flex flex-col gap-3 rounded-lg border border-border/70 bg-card p-3 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           {/* Status Tabs */}
-          <div className="inline-flex rounded-md border border-border/80 bg-background/50 p-0.5 text-xs">
+          <div className="inline-flex rounded-md border border-border/80 bg-background/50 p-0.5 text-sm">
             <button
               type="button"
               onClick={() => setStatusFilter("all")}
@@ -142,12 +142,12 @@ export function CyberAlertsFeed({
           </div>
 
           {/* Severity Dropdown */}
-          <div className="flex items-center gap-1.5 text-xs">
+          <div className="flex items-center gap-1.5 text-sm">
             <Filter className="size-3.5 text-muted-foreground" />
             <select
               value={severityFilter}
               onChange={(e) => setSeverityFilter(e.target.value)}
-              className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground focus:border-primary focus:outline-none"
+              className="rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground focus:border-primary focus:outline-none"
             >
               <option value="all">All Severities</option>
               <option value="critical">Critical</option>
@@ -167,7 +167,7 @@ export function CyberAlertsFeed({
               placeholder="Search rule, user, IP, camera..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-md border border-border bg-background py-1 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+              className="w-full rounded-md border border-border bg-background py-1 pl-8 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
             />
           </div>
           {onRefresh && (
@@ -187,8 +187,8 @@ export function CyberAlertsFeed({
       {/* Alerts Table / Feed */}
       <div className="overflow-hidden rounded-lg border border-border bg-card">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-border bg-muted/30 uppercase tracking-wider text-muted-foreground">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-border bg-muted/30 text-muted-foreground">
               <tr>
                 <th className="px-3 py-2.5 font-medium">Severity</th>
                 <th className="px-3 py-2.5 font-medium">Rule & Explanation</th>
@@ -204,7 +204,7 @@ export function CyberAlertsFeed({
                   <td colSpan={6} className="py-12 text-center text-muted-foreground">
                     <ShieldAlert className="mx-auto mb-2 size-8 opacity-40 text-cyan" />
                     <p className="font-medium text-foreground">No cybersecurity alerts match this filter</p>
-                    <p className="text-[11px] text-muted-foreground">Try clearing filters or search query.</p>
+                    <p className="text-sm text-muted-foreground">Try clearing filters or search query.</p>
                   </td>
                 </tr>
               ) : (
@@ -231,7 +231,7 @@ export function CyberAlertsFeed({
                       <td className="whitespace-nowrap px-3 py-3 align-top">
                         <div className="flex flex-col gap-1">
                           <SeverityBadge severity={sevCap} />
-                          <span className="font-mono text-[10px] text-muted-foreground">{timeFormatted}</span>
+                          <span className="font-mono text-sm text-muted-foreground">{timeFormatted}</span>
                         </div>
                       </td>
 
@@ -239,7 +239,7 @@ export function CyberAlertsFeed({
                       <td className="px-3 py-3 align-top">
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-[11px] font-semibold text-cyan">
+                            <span className="font-mono text-sm font-semibold text-cyan">
                               {alert.rule_id}
                             </span>
                             {alert.rule_id.startsWith("ML_") && (
@@ -255,7 +255,7 @@ export function CyberAlertsFeed({
                             <button
                               type="button"
                               onClick={() => setExpandedId(isExpanded ? null : alert.id)}
-                              className="mt-1 inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground hover:text-cyan"
+                              className="mt-1 inline-flex items-center gap-1 font-mono text-sm text-muted-foreground hover:text-cyan"
                             >
                               {isExpanded ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
                               {isExpanded ? "Hide Evidence" : "Inspect Raw Evidence"}
@@ -264,8 +264,8 @@ export function CyberAlertsFeed({
 
                           {/* Expanded Evidence Details Drawer */}
                           {isExpanded && alert.evidence && (
-                            <div className="mt-2 rounded-md border border-border/80 bg-terminal p-2.5 font-mono text-[11px] text-emerald-400">
-                              <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+                            <div className="mt-2 rounded-md border border-border/80 bg-terminal p-2.5 font-mono text-sm text-emerald-400">
+                              <p className="mb-1 text-sm text-muted-foreground">
                                 Raw Evidence Payload
                               </p>
                               <pre className="overflow-x-auto whitespace-pre-wrap leading-tight">
@@ -283,7 +283,7 @@ export function CyberAlertsFeed({
                             <button
                               type="button"
                               onClick={() => onSelectEntity?.("user", alert.user_id!)}
-                              className="inline-flex items-center gap-1 rounded bg-muted/50 px-1.5 py-0.5 text-[11px] font-mono text-foreground hover:border hover:border-cyan hover:text-cyan"
+                              className="inline-flex items-center gap-1 rounded bg-muted/50 px-1.5 py-0.5 text-sm font-mono text-foreground hover:border hover:border-cyan hover:text-cyan"
                               title="Inspect user in identity graph"
                             >
                               <User className="size-3 text-cyan" />
@@ -294,7 +294,7 @@ export function CyberAlertsFeed({
                             <button
                               type="button"
                               onClick={() => onSelectEntity?.("ip", alert.ip_address!)}
-                              className="inline-flex items-center gap-1 rounded bg-muted/50 px-1.5 py-0.5 text-[11px] font-mono text-cyan hover:underline"
+                              className="inline-flex items-center gap-1 rounded bg-muted/50 px-1.5 py-0.5 text-sm font-mono text-cyan hover:underline"
                               title="Inspect IP in identity graph"
                             >
                               <Globe className="size-3 text-cyan" />
@@ -305,7 +305,7 @@ export function CyberAlertsFeed({
                             <button
                               type="button"
                               onClick={() => onSelectEntity?.("camera", alert.camera_id!)}
-                              className="inline-flex items-center gap-1 rounded bg-muted/50 px-1.5 py-0.5 text-[11px] font-mono text-warning hover:border hover:border-warning"
+                              className="inline-flex items-center gap-1 rounded bg-muted/50 px-1.5 py-0.5 text-sm font-mono text-warning hover:border hover:border-warning"
                               title="Inspect camera cyber health"
                             >
                               <Camera className="size-3 text-warning" />
@@ -313,7 +313,7 @@ export function CyberAlertsFeed({
                             </button>
                           )}
                           {!alert.user_id && !alert.ip_address && !alert.camera_id && (
-                            <span className="text-muted-foreground italic font-mono text-[10px]">{alert.entity_id}</span>
+                            <span className="text-muted-foreground italic font-mono text-sm">{alert.entity_id}</span>
                           )}
                         </div>
                       </td>
@@ -321,7 +321,7 @@ export function CyberAlertsFeed({
                       {/* Confidence */}
                       <td className="whitespace-nowrap px-3 py-3 align-top">
                         <div className="flex flex-col gap-1">
-                          <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+                          <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
                             {Math.round(alert.confidence * 100)}%
                           </span>
                           <div className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
@@ -340,7 +340,7 @@ export function CyberAlertsFeed({
                       <td className="whitespace-nowrap px-3 py-3 align-top">
                         <span
                           className={cn(
-                            "inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium capitalize",
+                            "inline-flex items-center gap-1 rounded px-2 py-0.5 text-sm font-medium capitalize",
                             alert.status === "open" && "border border-critical/40 bg-critical/15 text-critical",
                             alert.status === "acknowledged" && "border border-warning/40 bg-warning/15 text-warning",
                             alert.status === "resolved" && "border border-success/40 bg-success/15 text-success"
@@ -361,7 +361,7 @@ export function CyberAlertsFeed({
                               type="button"
                               disabled={isUpdating}
                               onClick={() => handleStatusChange(alert.id, "acknowledged")}
-                              className="rounded border border-warning/40 bg-warning/10 px-2 py-1 text-[11px] font-medium text-warning transition-colors hover:bg-warning hover:text-black disabled:opacity-50"
+                              className="rounded border border-warning/40 bg-warning/10 px-2 py-1 text-sm font-medium text-warning transition-colors hover:bg-warning hover:text-black disabled:opacity-50"
                             >
                               Acknowledge
                             </button>
@@ -371,7 +371,7 @@ export function CyberAlertsFeed({
                               type="button"
                               disabled={isUpdating}
                               onClick={() => handleStatusChange(alert.id, "resolved")}
-                              className="rounded border border-success/40 bg-success/10 px-2 py-1 text-[11px] font-medium text-success transition-colors hover:bg-success hover:text-white disabled:opacity-50"
+                              className="rounded border border-success/40 bg-success/10 px-2 py-1 text-sm font-medium text-success transition-colors hover:bg-success hover:text-white disabled:opacity-50"
                             >
                               Resolve
                             </button>
@@ -381,7 +381,7 @@ export function CyberAlertsFeed({
                               type="button"
                               disabled={isUpdating}
                               onClick={() => handleStatusChange(alert.id, "open")}
-                              className="rounded border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:border-critical hover:text-critical disabled:opacity-50"
+                              className="rounded border border-border bg-background px-2 py-1 text-sm text-muted-foreground transition-colors hover:border-critical hover:text-critical disabled:opacity-50"
                             >
                               Reopen
                             </button>

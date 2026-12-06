@@ -182,7 +182,7 @@ export function IdentityGraphVisualizer({
       <div className="flex flex-col gap-3 rounded-lg border border-border/70 bg-card p-3 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           {/* Entity Type Filter Tabs */}
-          <div className="inline-flex rounded-md border border-border/80 bg-background/50 p-0.5 text-xs">
+          <div className="inline-flex rounded-md border border-border/80 bg-background/50 p-0.5 text-sm">
             {(["all", "user", "device", "ip", "camera"] as const).map((t) => (
               <button
                 key={t}
@@ -204,7 +204,7 @@ export function IdentityGraphVisualizer({
             <button
               type="button"
               onClick={() => setSelectedNodeId(null)}
-              className="rounded-md border border-border bg-background px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="rounded-md border border-border bg-background px-2.5 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               Clear Blast Radius
             </button>
@@ -219,7 +219,7 @@ export function IdentityGraphVisualizer({
               placeholder="Search user, device, IP, camera..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-md border border-border bg-background py-1 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
+              className="w-full rounded-md border border-border bg-background py-1 pl-8 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none"
             />
           </div>
           {onRefresh && (
@@ -241,7 +241,7 @@ export function IdentityGraphVisualizer({
         {/* SVG Interactive Canvas */}
         <div className="relative rounded-lg border border-border bg-terminal/70 p-4 lg:col-span-3 overflow-hidden">
           {/* Legend Header */}
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-2 text-[11px]">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-3 border-b border-border/50 pb-2 text-sm">
             <div className="flex items-center gap-4">
               <span className="flex items-center gap-1.5 text-cyan">
                 <span className="size-2 rounded-full bg-cyan" /> Users (Identity)
@@ -256,7 +256,7 @@ export function IdentityGraphVisualizer({
                 <span className="size-2 rounded-full bg-emerald-400" /> Cameras
               </span>
             </div>
-            <div className="font-mono text-[10px] text-muted-foreground">
+            <div className="font-mono text-sm text-muted-foreground">
               Click node to calculate forensic blast radius
             </div>
           </div>
@@ -416,45 +416,45 @@ export function IdentityGraphVisualizer({
         {/* Node Inspector / Blast Radius Card */}
         <div className="flex flex-col rounded-lg border border-border bg-card p-4">
           <div className="mb-3 flex items-center justify-between border-b border-border/70 pb-2">
-            <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
               <Zap className="size-3.5 text-cyan" />
               Forensic Inspector
             </h3>
             {selectedNode && (
-              <span className="rounded bg-primary/20 px-1.5 py-0.5 font-mono text-[10px] text-cyan capitalize">
+              <span className="rounded bg-primary/20 px-1.5 py-0.5 font-mono text-sm text-cyan capitalize">
                 {selectedNode.type}
               </span>
             )}
           </div>
 
           {selectedNode ? (
-            <div className="space-y-4 text-xs">
+            <div className="space-y-4 text-sm">
               <div>
-                <p className="font-mono text-sm font-semibold text-foreground">{selectedNode.label}</p>
-                <p className="font-mono text-[11px] text-muted-foreground">ID: {selectedNode.entity_id}</p>
+                <p className="font-mono text-base font-semibold text-foreground">{selectedNode.label}</p>
+                <p className="font-mono text-sm text-muted-foreground">ID: {selectedNode.entity_id}</p>
               </div>
 
               {selectedNode.metadata && Object.keys(selectedNode.metadata).length > 0 && (
                 <div className="rounded border border-critical/30 bg-critical/10 p-2 text-critical">
-                  <p className="font-medium text-[11px] uppercase tracking-wider">Security Flag</p>
-                  <p className="text-[11px]">{JSON.stringify(selectedNode.metadata)}</p>
+                  <p className="font-medium text-sm">Security Flag</p>
+                  <p className="text-sm">{JSON.stringify(selectedNode.metadata)}</p>
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2 rounded border border-border/60 bg-muted/20 p-2 font-mono text-[11px]">
+              <div className="grid grid-cols-2 gap-2 rounded border border-border/60 bg-muted/20 p-2 font-mono text-sm">
                 <div>
-                  <span className="text-muted-foreground block text-[10px]">TOTAL EVENTS</span>
+                  <span className="text-muted-foreground block text-sm">TOTAL EVENTS</span>
                   <span className="font-bold text-foreground">{selectedNode.event_count}</span>
                 </div>
                 <div>
-                  <span className="text-muted-foreground block text-[10px]">BLAST RADIUS</span>
+                  <span className="text-muted-foreground block text-sm">BLAST RADIUS</span>
                   <span className="font-bold text-cyan">{blastNodeIds.size - 1} entities</span>
                 </div>
               </div>
 
               {/* Connected Relationships */}
               <div>
-                <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="mb-2 text-sm font-semibold text-muted-foreground">
                   Connected Entities ({connectedRelations.length})
                 </p>
                 <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
@@ -465,12 +465,12 @@ export function IdentityGraphVisualizer({
                       className="group flex cursor-pointer items-center justify-between rounded border border-border/50 bg-background/50 p-1.5 transition-colors hover:border-cyan hover:bg-muted/40"
                     >
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[10px] text-cyan">[{rel.relation}]</span>
-                        <span className="font-mono text-[11px] font-medium text-foreground">
+                        <span className="font-mono text-sm text-cyan">[{rel.relation}]</span>
+                        <span className="font-mono text-sm font-medium text-foreground">
                           {rel.target.label}
                         </span>
                       </div>
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-sm text-muted-foreground">
                         w: {rel.weight}
                       </span>
                     </div>
@@ -483,7 +483,7 @@ export function IdentityGraphVisualizer({
                 <button
                   type="button"
                   onClick={() => onFilterAlertsByEntity(selectedNode.type, selectedNode.entity_id)}
-                  className="w-full flex items-center justify-center gap-1.5 rounded-md border border-cyan/40 bg-cyan/10 py-1.5 text-xs font-semibold text-cyan transition-colors hover:bg-cyan hover:text-black"
+                  className="w-full flex items-center justify-center gap-1.5 rounded-md border border-cyan/40 bg-cyan/10 py-1.5 text-sm font-semibold text-cyan transition-colors hover:bg-cyan hover:text-black"
                 >
                   <Filter className="size-3" />
                   Filter Alerts For This {selectedNode.type}
@@ -493,8 +493,8 @@ export function IdentityGraphVisualizer({
           ) : (
             <div className="my-auto py-12 text-center text-muted-foreground">
               <Info className="mx-auto mb-2 size-6 opacity-40 text-cyan" />
-              <p className="text-xs font-medium text-foreground">No Entity Selected</p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-sm font-medium text-foreground">No Entity Selected</p>
+              <p className="text-sm text-muted-foreground">
                 Click any User, Device, IP, or Camera in the graph to visualize its forensic blast radius.
               </p>
             </div>
