@@ -72,6 +72,19 @@ function AiAnalysis() {
 
   const [camOn, setCamOn] = useState(false);
   const [liveStreamActive, setLiveStreamActive] = useState(false);
+  // Auto Violence Monitor: a rolling 15-frame window that is re-evaluated continuously.
+  const [monitorOn, setMonitorOn] = useState(false);
+  const [monitor, setMonitor] = useState<{ state: "warming" | "analysing" | "clear" | "alert"; score: number; note: string; latencyMs: number; windows: number; cooldownUntil: number }>(
+    { state: "warming", score: 0, note: "", latencyMs: 0, windows: 0, cooldownUntil: 0 },
+  );
+  const [monitorHistory, setMonitorHistory] = useState<{ score: number; threat: boolean; note: string }[]>([]);
+  const [, setCooldownTick] = useState(0);
+  const monitorTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bufferRef = useRef<string[]>([]);
+  const monitorBusyRef = useRef(false);
+  const monitorSentAtRef = useRef(0);
+  const monitorCooldownRef = useRef(0);
+  const monitorFailsRef = useRef(0);
   const [file, setFile] = useState<{ url: string; name: string } | null>(null);
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -80,6 +93,8 @@ function AiAnalysis() {
   const [liveResult, setLiveResult] = useState<SingleFrameResult | null>(null);
   const [capturedFrames, setCapturedFrames] = useState<string[]>([]);
   const [threshold, setThreshold] = useState<number>(0.5);
+  const thresholdRef = useRef(0.5);
+  thresholdRef.current = threshold;
   const [activeTab, setActiveTab] = useState<string>("webcam");
   const [liveEvidenceList, setLiveEvidenceList] = useState<EvidenceItem[]>(() =>
     evidence.filter((e) => e.snapshotData || e.tags?.includes("AI Detection") || e.tags?.includes("Violence Alert"))
@@ -119,6 +134,7 @@ function AiAnalysis() {
     refreshStatus();
     return () => {
       if (liveIntervalRef.current) clearInterval(liveIntervalRef.current);
+      if (monitorTimerRef.current) clearInterval(monitorTimerRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, [refreshStatus]);
@@ -140,6 +156,7 @@ function AiAnalysis() {
   };
 
   const stopCam = () => {
+    stopMonitor();
     if (liveIntervalRef.current) {
       clearInterval(liveIntervalRef.current);
       liveIntervalRef.current = null;
@@ -162,6 +179,120 @@ function AiAnalysis() {
     setCapturedFrames([]);
   };
 
+  const stopMonitor = () => {
+    if (monitorTimerRef.current) clearInterval(monitorTimerRef.current);
+    monitorTimerRef.current = null;
+    bufferRef.current = [];
+    monitorBusyRef.current = false;
+    monitorCooldownRef.current = 0;
+    monitorFailsRef.current = 0;
+    setMonitorOn(false);
+  };
+
+  /**
+   * Auto Violence Monitor.
+   * The violence classifier works on sequences, so we keep a rolling buffer of the latest 15 webcam
+   * frames (about 7 per second) and keep sending the freshest window to the model, one request at a time.
+   * A flagged window is archived to the vault and then paused for 20s so a long incident is one alert.
+   */
+  const startMonitor = () => {
+    if (!camOn || !videoRef.current) {
+      toast.error("Please turn on the camera first");
+      return;
+    }
+    if (modelStatus.status !== "online") {
+      toast.error("The AI engine is offline. Start it with 'npm run model:serve', then try again.");
+      return;
+    }
+    // The per-frame overlay and the sequence monitor would compete for the same engine, so run one at a time.
+    if (liveIntervalRef.current) {
+      clearInterval(liveIntervalRef.current);
+      liveIntervalRef.current = null;
+      setLiveStreamActive(false);
+    }
+    bufferRef.current = [];
+    monitorFailsRef.current = 0;
+    setMonitorHistory([]);
+    setResult(null);
+    setMonitor({ state: "warming", score: 0, note: "", latencyMs: 0, windows: 0, cooldownUntil: 0 });
+    setMonitorOn(true);
+    toast.success("Auto Violence Monitor on: the camera is now analysed continuously");
+
+    const canvas = document.createElement("canvas");
+
+    monitorTimerRef.current = setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.readyState < 2) return;
+      const now = Date.now();
+
+      // 1. keep the rolling buffer fresh
+      const w = video.videoWidth || 640;
+      const h = video.videoHeight || 480;
+      canvas.width = Math.min(640, w);
+      canvas.height = Math.round(canvas.width * (h / w));
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      bufferRef.current.push(canvas.toDataURL("image/jpeg", 0.7));
+      if (bufferRef.current.length > 15) bufferRef.current.shift();
+
+      // 2. cooldown bookkeeping
+      if (monitorCooldownRef.current) {
+        if (now < monitorCooldownRef.current) { setCooldownTick((t) => t + 1); return; }
+        monitorCooldownRef.current = 0;
+        setMonitor((m) => ({ ...m, state: "analysing", cooldownUntil: 0 }));
+      }
+
+      // 3. evaluate the newest window, one request at a time
+      if (bufferRef.current.length < 15 || monitorBusyRef.current || now - monitorSentAtRef.current < 800) return;
+      monitorBusyRef.current = true;
+      monitorSentAtRef.current = now;
+      const frames = [...bufferRef.current];
+      setMonitor((m) => (m.state === "warming" ? { ...m, state: "analysing" } : m));
+
+      runModelPrediction(frames, thresholdRef.current)
+        .then((pred) => {
+          monitorFailsRef.current = 0;
+          const flagged = pred.isThreat || (pred.incidents?.length ?? 0) > 0;
+          setResult(pred);
+          const note = flagged ? pred.threatType : pred.threatType && pred.threatType !== "None" ? pred.threatType : "Nothing unusual";
+          setMonitorHistory((hst) => [...hst.slice(-23), { score: pred.rawScore, threat: flagged, note }]);
+          setMonitor((m) => ({ ...m, state: flagged ? "alert" : "clear", score: flagged ? pred.confidence : 0, note, latencyMs: pred.processingTimeMs, windows: m.windows + 1 }));
+          if (!flagged) return;
+
+          monitorCooldownRef.current = Date.now() + 20000;
+          setMonitor((m) => ({ ...m, cooldownUntil: monitorCooldownRef.current }));
+          const violenceInc =
+            pred.incidents?.find((i) => i.type.includes("violence") || i.type.includes("attack")) ||
+            (pred.threatType.toLowerCase().includes("violence")
+              ? { type: "violence_detected", description: pred.threatType, severity: pred.severity || "High" }
+              : null);
+          toast.error("Threat detected on the live camera", { description: pred.threatType, id: "monitor-threat" });
+          if (violenceInc) {
+            const ev = logViolenceEvidence({
+              source: "CAM-014 Lobby (Auto Monitor)",
+              snapshotData: pred.annotatedFrame || frames[frames.length - 1],
+              description: violenceInc.description,
+              severity: (violenceInc.severity || "High") as Severity,
+            });
+            setLiveEvidenceList((prev) => [ev, ...prev]);
+            toast.error("Violence logged to the Evidence Vault", {
+              description: `${ev.id}: SHA-256 sealed snapshot archived.`,
+              action: { label: "View in Vault", onClick: () => navigate({ to: "/evidence" }) },
+            });
+          }
+        })
+        .catch(() => {
+          monitorFailsRef.current += 1;
+          if (monitorFailsRef.current >= 3) {
+            stopMonitor();
+            toast.error("Lost connection to the AI engine, so the monitor was stopped.");
+          }
+        })
+        .finally(() => { monitorBusyRef.current = false; });
+    }, 140);
+  };
+
   // Continuous real-time webcam frame-by-frame analysis
   const toggleLiveContinuousDetection = () => {
     if (!camOn || !videoRef.current) {
@@ -177,6 +308,7 @@ function AiAnalysis() {
       return;
     }
 
+    if (monitorOn) stopMonitor();
     setLiveStreamActive(true);
     toast.success("Live continuous AI detection active (YOLOv8 + MediaPipe Pose)");
 
@@ -233,7 +365,9 @@ function AiAnalysis() {
       } finally {
         inFlight = false;
       }
-    }, 350);
+      // ~150 ms between checks (about 6 per second), the same spacing the Auto Violence Monitor uses.
+      // The detector's strike and struggle rules compare consecutive frames, so don't go much faster than this.
+    }, 150);
   };
 
   // Analyze live webcam sequence: samples 15 frames over ~1.5s
@@ -570,11 +704,17 @@ function AiAnalysis() {
 
                 {camOn && (
                   <div className="absolute left-3 top-3 flex items-center gap-2 rounded bg-background/85 px-2.5 py-1 font-mono text-sm backdrop-blur">
-                    <StatusDot tone={liveStreamActive ? "critical" : "success"} />
+                    <StatusDot tone={liveStreamActive || monitor.state === "alert" && monitorOn ? "critical" : "success"} />
                     <span>
-                      {liveStreamActive
-                        ? `AI CONTINUOUS ACTIVE · ${liveResult?.processingTimeMs || 0}ms`
-                        : "LIVE CAMERA READY · 640x480"}
+                      {monitorOn
+                        ? monitor.state === "alert"
+                          ? `VIOLENCE FLAGGED · ${(monitor.score * 100).toFixed(0)}%`
+                          : monitor.state === "warming"
+                            ? "AUTO MONITOR · FILLING BUFFER"
+                            : "AUTO MONITOR · SCENE CLEAR"
+                        : liveStreamActive
+                          ? `AI CONTINUOUS ACTIVE · ${liveResult?.processingTimeMs || 0}ms`
+                          : "LIVE CAMERA READY · 640x480"}
                     </span>
                   </div>
                 )}
@@ -591,6 +731,29 @@ function AiAnalysis() {
                 )}
               </div>
 
+              {monitorOn && (
+                <div className="rounded-md border bg-white/[0.03] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <span className={cn("font-semibold", monitor.state === "alert" ? "text-critical" : "text-success")}>
+                      {monitor.state === "alert"
+                        ? `Violence flagged, alert raised${monitor.cooldownUntil > Date.now() ? `. Resumes in ${Math.ceil((monitor.cooldownUntil - Date.now()) / 1000)}s` : ""}`
+                        : monitor.state === "warming"
+                          ? "Collecting the first 15 frames…"
+                          : `Scene clear · ${monitor.note}`}
+                    </span>
+                    <span className="font-mono text-muted-foreground">
+                      {monitor.windows} windows checked{monitor.latencyMs ? ` · ${monitor.latencyMs} ms each` : ""}
+                    </span>
+                  </div>
+                  <div className="flex h-10 items-end gap-1" aria-label="Recent violence scores">
+                    {monitorHistory.length === 0 && <span className="text-sm text-muted-foreground">Verdicts appear here as the camera is analysed.</span>}
+                    {monitorHistory.map((m, i) => (
+                      <span key={i} title={`${m.threat ? "Flagged" : "Clear"}: ${m.note} (raw model score ${(m.score * 100).toFixed(0)}%)`} className={cn("w-2 rounded-sm", m.threat ? "bg-critical" : "bg-success/70")} style={{ height: m.threat ? "100%" : "35%" }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Controls */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -605,6 +768,15 @@ function AiAnalysis() {
                   )}
 
                   <Button
+                    variant={monitorOn ? "destructive" : "default"}
+                    onClick={monitorOn ? stopMonitor : startMonitor}
+                    disabled={!camOn}
+                  >
+                    <ShieldAlert className={cn("size-4", monitorOn && "animate-pulse")} />
+                    {monitorOn ? "Stop Auto Monitor" : "Auto Violence Monitor"}
+                  </Button>
+
+                  <Button
                     variant={liveStreamActive ? "destructive" : "outline"}
                     onClick={toggleLiveContinuousDetection}
                     disabled={!camOn}
@@ -613,7 +785,7 @@ function AiAnalysis() {
                     {liveStreamActive ? "Stop Live AI" : "Continuous Live Detection"}
                   </Button>
 
-                  <Button onClick={analyzeWebcam} disabled={busy || !camOn}>
+                  <Button variant="outline" onClick={analyzeWebcam} disabled={busy || !camOn || monitorOn}>
                     {busy ? (
                       <Loader2 className="size-4 animate-spin" />
                     ) : (
@@ -868,8 +1040,8 @@ function AiAnalysis() {
                 <ScanSearch className="mx-auto mb-2 size-8 opacity-40" />
                 <p>No video window evaluated yet.</p>
                 <p className="mt-1 text-sm">
-                  Start webcam or upload clip, then click &apos;Evaluate 15-Frame Window&apos; or
-                  toggle Continuous Live Detection.
+                  Start webcam or upload clip, then click &apos;Auto Violence Monitor&apos; for
+                  hands-free detection, or &apos;Evaluate 15-Frame Window&apos; for a single check.
                 </p>
               </div>
             )}
