@@ -17,6 +17,8 @@ import { evidence, subscribeEvidence, syncWithBackendDb, type EvidenceItem } fro
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { pageHead } from "@/lib/meta";
+import { simAction, useSim } from "@/lib/simulation";
+import { SimChain } from "@/components/vms/SimChain";
 
 export const Route = createFileRoute("/evidence")({
   head: pageHead(
@@ -31,6 +33,7 @@ function Evidence() {
   const [sel, setSel] = useState<EvidenceItem>(evidence[0]!);
   const [checking, setChecking] = useState<string | null>(null);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
+  const sim = useSim();
 
   useEffect(() => {
     setItems(evidence);
@@ -43,6 +46,14 @@ function Evidence() {
     });
   }, []);
 
+  // During a guided simulation, preselect the evidence it just sealed so the prompted action applies to it.
+  const simEvidenceId = sim.records[0]?.evidenceId;
+  useEffect(() => {
+    if (sim.waitingFor !== "evidence-verify" || !simEvidenceId || sel.id === simEvidenceId) return;
+    const target = items.find((e) => e.id === simEvidenceId);
+    if (target) setSel(target);
+  }, [sim.waitingFor, simEvidenceId, items, sel]);
+
   const verify = (id: string, ok: boolean) => {
     setChecking(id);
     setTimeout(() => {
@@ -51,6 +62,7 @@ function Evidence() {
       ok
         ? toast.success(`${id}: SHA-256 matches chain-of-custody record`)
         : toast.error(`${id}: hash mismatch — possible tampering`);
+      if (ok) simAction("evidence-verify", id);
     }, 1200);
   };
 
@@ -97,6 +109,7 @@ function Evidence() {
           </div>
         }
       />
+      {sim.status !== "idle" && <SimChain className="mb-4" />}
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem]">
         <div className="min-w-0 space-y-3">
           {items.map((e) => {
@@ -179,6 +192,7 @@ function Evidence() {
           <div className="mt-4 flex gap-2">
             <Button
               className="flex-1"
+              data-sim="evidence-verify"
               onClick={() => verify(sel.id, sel.verified)}
               disabled={checking === sel.id}
             >

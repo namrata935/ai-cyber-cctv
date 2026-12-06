@@ -1,11 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Menu, Bell, Search, ShieldCheck, X, LogOut, Loader2 } from "lucide-react";
+import { Menu, Bell, Search, ShieldCheck, X, LogOut, Loader2, Swords } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { checkBackendStatus } from "@/lib/cyber-api";
 import { checkModelServer } from "@/lib/threat-model";
 import { navFlat, navSections } from "./nav";
 import { CommandPalette } from "./CommandPalette";
+import { SimulationBar } from "./SimulationBar";
+import { CoachMark } from "./CoachMark";
+import { SimStage } from "./SimStage";
+import { simAction, startSimulation, useSim } from "@/lib/simulation";
 import { useAuth } from "@/lib/auth";
 
 const PUBLIC_PATHS = new Set(["/", "/login"]);
@@ -45,7 +49,7 @@ function useClock() {
   return now;
 }
 
-const RAIL_SHOW = "transition-opacity duration-200 opacity-0 group-hover/rail:opacity-100 group-focus-within/rail:opacity-100";
+const RAIL_SHOW = "transition-opacity duration-200 opacity-0 group-hover/rail:opacity-100 group-has-[:focus-visible]/rail:opacity-100 group-data-[open=true]/rail:opacity-100";
 
 function Brand({ rail }: { rail?: boolean }) {
   return (
@@ -67,7 +71,7 @@ function NavList({ path, onNavigate, rail }: { path: string; onNavigate?: () => 
               const active = path === n.to;
               return (
                 <Link
-                  key={n.to} to={n.to} onClick={onNavigate} aria-current={active ? "page" : undefined}
+                  key={n.to} to={n.to} onClick={onNavigate} aria-current={active ? "page" : undefined} data-sim={`nav:${n.to}`} data-sim-place="right"
                   className={cn(
                     "group flex items-center gap-3 rounded-2xl p-1 pr-3 text-[1rem] transition-colors",
                     active ? "bg-white/[0.07] font-medium text-foreground" : "text-sidebar-foreground hover:bg-white/[0.04] hover:text-foreground",
@@ -101,11 +105,34 @@ function ServiceCard({ h }: { h: Health }) {
   );
 }
 
+function SimLauncher({ rail }: { rail?: boolean }) {
+  const sim = useSim();
+  const busy = sim.status === "running" || sim.status === "paused";
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={startSimulation}
+      title="Run a guided threat simulation"
+      className={cn(
+        "group/sim mb-2 flex w-full items-center gap-3 rounded-2xl border border-primary/30 bg-primary/10 p-1 pr-4 text-left transition-colors hover:bg-primary/20 disabled:opacity-50",
+      )}
+    >
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-[0_8px_24px_-6px_var(--primary)]"><Swords className="size-[1.15rem]" /></span>
+      <span className={cn("min-w-0 flex-1 whitespace-nowrap leading-tight", rail && RAIL_SHOW)}>
+        <span className="block text-[0.95rem] font-semibold text-foreground">{busy ? "Simulation running" : "Simulate a threat"}</span>
+        <span className="block text-[0.78rem] text-muted-foreground">Walk through an attack</span>
+      </span>
+    </button>
+  );
+}
+
 function UserBlock({ health, rail }: { health: Health; rail?: boolean }) {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
   return (
     <div className="pt-1">
+      <SimLauncher rail={rail ?? false} />
       <div className={cn(rail && RAIL_SHOW)}><ServiceCard h={health} /></div>
       <div className="flex items-center gap-3 rounded-2xl p-1">
         <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-primary/20 text-base font-semibold text-primary">{initials(user?.fullName ?? "")}</span>
@@ -120,6 +147,14 @@ function UserBlock({ health, rail }: { health: Health; rail?: boolean }) {
 
 function ProtectedShell({ children }: { children: ReactNode }) {
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const navPrompt = useSim().waitingFor === "nav";
+  // Any way of arriving on a page (sidebar click, palette, link) completes a "go to this page" prompt.
+  useEffect(() => {
+    simAction("nav", path);
+    // A mouse click leaves focus on the link; drop it so the rail closes once the pointer leaves.
+    const el = document.activeElement as HTMLElement | null;
+    if (el && el.closest("aside")) el.blur();
+  }, [path]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const health = useServiceHealth();
@@ -142,9 +177,12 @@ function ProtectedShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen w-full">
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <CoachMark />
+      <SimStage />
+      <SimulationBar />
 
       {/* Icon rail that opens only while the pointer (or keyboard focus) is on it. */}
-      <aside className="group/rail fixed bottom-4 left-4 top-4 z-40 hidden w-[5.25rem] overflow-hidden rounded-[1.75rem] border border-white/10 bg-sidebar/95 shadow-[0_30px_80px_-30px_rgb(0_0_0/0.9)] backdrop-blur-xl transition-[width,box-shadow] duration-300 ease-out hover:w-[19rem] hover:shadow-[0_40px_100px_-20px_rgb(0_0_0/0.95)] focus-within:w-[19rem] lg:block">
+      <aside data-open={navPrompt} className="group/rail fixed bottom-4 left-4 top-4 z-40 hidden w-[5.25rem] overflow-hidden rounded-[1.75rem] border border-white/10 bg-sidebar/95 shadow-[0_30px_80px_-30px_rgb(0_0_0/0.9)] backdrop-blur-xl transition-[width,box-shadow] duration-300 ease-out hover:w-[19rem] hover:shadow-[0_40px_100px_-20px_rgb(0_0_0/0.95)] has-[:focus-visible]:w-[19rem] data-[open=true]:w-[19rem] lg:block">
         <div className="flex h-full w-[19rem] flex-col p-4">
           <div className="pb-4 pt-1"><Brand rail /></div>
           <NavList path={path} rail />
@@ -178,7 +216,7 @@ function ProtectedShell({ children }: { children: ReactNode }) {
             <span className="absolute right-3 top-3 size-2.5 rounded-full bg-critical ring-2 ring-background" />
           </button>
         </header>
-        <main className="mx-auto w-full max-w-[1600px] px-5 pb-20 pt-5 sm:px-8 lg:pl-6 lg:pr-10">{children}</main>
+        <main key={path} className="page-in mx-auto w-full max-w-[1600px] px-5 pb-20 pt-5 sm:px-8 lg:pl-6 lg:pr-10">{children}</main>
       </div>
     </div>
   );

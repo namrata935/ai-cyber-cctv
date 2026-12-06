@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { simAction, useSim } from "@/lib/simulation";
 import {
   ShieldAlert,
   CheckCircle2,
@@ -51,6 +52,7 @@ export function CyberAlertsFeed({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const sim = useSim();
 
   const handleStatusChange = async (alertId: string, newStatus: AlertStatus) => {
     setUpdatingId(alertId);
@@ -58,6 +60,7 @@ export function CyberAlertsFeed({
       const res = await updateAlertStatus(alertId, newStatus);
       if (res.success) {
         onAlertUpdated(res.alert);
+        if (newStatus === "acknowledged" || newStatus === "resolved") simAction("alert-ack", alertId);
       }
     } finally {
       setUpdatingId(null);
@@ -360,6 +363,7 @@ export function CyberAlertsFeed({
                             <button
                               type="button"
                               disabled={isUpdating}
+                              data-sim={alert.id === sim.alertId ? "alert-ack" : undefined}
                               onClick={() => handleStatusChange(alert.id, "acknowledged")}
                               className="rounded border border-warning/40 bg-warning/10 px-2 py-1 text-sm font-medium text-warning transition-colors hover:bg-warning hover:text-black disabled:opacity-50"
                             >

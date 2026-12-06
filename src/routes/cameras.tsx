@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Plus, Eye, Trash2 } from "lucide-react";
+import { Plus, Eye, Trash2, ShieldAlert, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, StatusDot, VideoPlaceholder } from "@/components/vms/ui";
 import { PHOTO_CREDITS } from "@/components/vms/fx";
@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { pageHead } from "@/lib/meta";
+import { markCameraIsolated, restoreCamera, simAction, useSim } from "@/lib/simulation";
 
 export const Route = createFileRoute("/cameras")({
   head: pageHead("Camera Management", "Add, view and remove webcam and RTSP surveillance cameras."),
@@ -19,6 +20,9 @@ export const Route = createFileRoute("/cameras")({
 
 function Cameras() {
   const [list, setList] = useState<Camera[]>(seed);
+  const sim = useSim();
+  // A camera taken down during the guided simulation shows as offline here until it is restored.
+  const view = list.map((c) => (sim.cam[c.id] ? { ...c, online: false } : c));
   const [adding, setAdding] = useState(false);
   const [viewing, setViewing] = useState<Camera | null>(null);
   const [form, setForm] = useState({ name: "", location: "", source: "RTSP" as Camera["source"], url: "" });
@@ -33,11 +37,13 @@ function Cameras() {
 
   return (
     <>
-      <PageHeader title="Camera Management" subtitle={`${list.filter((c) => c.online).length} of ${list.length} cameras online`}
+      <PageHeader title="Camera Management" subtitle={`${view.filter((c) => c.online).length} of ${view.length} cameras online`}
         actions={<Button onClick={() => setAdding(true)}><Plus className="size-5" /> Add camera</Button>} />
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {list.map((c) => (
-          <div key={c.id} className="panel lift p-3">
+        {view.map((c) => {
+          const t = sim.cam[c.id];
+          return (
+          <div key={c.id} className={cn("panel lift p-3", t?.tampered && "border-critical/60 shadow-[0_0_0_1px_var(--critical),0_20px_60px_-20px_var(--critical)]")}>
             <VideoPlaceholder label={`${c.id} · ${c.fps} FPS`} name={c.name} offline={!c.online} />
             <div className="mt-3 flex items-start justify-between gap-3 px-1">
               <div className="min-w-0">
@@ -45,14 +51,31 @@ function Cameras() {
                 <p className="mt-0.5 text-[0.9rem] text-muted-foreground">{c.location}</p>
                 <p className="mt-1.5 font-mono text-[0.85rem] text-cyan">{c.id} · {c.source}</p>
               </div>
-              <span className={cn("flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[0.85rem] font-medium", c.online ? "border-success/35 bg-success/10 text-success" : "border-critical/35 bg-critical/10 text-critical")}><StatusDot tone={c.online ? "success" : "critical"} />{c.online ? "Online" : "Offline"}</span>
+              <span className={cn("flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-[0.85rem] font-medium", c.online ? "border-success/35 bg-success/10 text-success" : "border-critical/35 bg-critical/10 text-critical")}><StatusDot tone={c.online ? "success" : "critical"} />{t?.tampered ? "Tampered" : c.online ? "Online" : "Offline"}</span>
             </div>
+            {t?.tampered && (
+              <div className="mt-3 rounded-xl border border-critical/50 bg-critical/10 p-3 text-[0.85rem]">
+                <p className="flex items-center gap-2 font-semibold text-critical"><ShieldAlert className="size-4" />Camera tamper detected</p>
+                <p className="mt-1 text-muted-foreground">Feed lost after a credential attack. Rule RULE_CAMERA_TAMPERING raised a critical alert{t.alertId ? ` (${t.alertId.slice(0, 8)})` : ""}.</p>
+                {t.isolated ? (
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 font-medium text-success"><Unplug className="size-4" />Isolated from the network</span>
+                    <button onClick={() => restoreCamera(c.id)} className="rounded-lg border px-2.5 py-1 text-[0.8rem] text-muted-foreground hover:text-foreground">Restore camera</button>
+                  </div>
+                ) : (
+                  <Button data-sim="camera-isolate" variant="destructive" className="mt-2 w-full" onClick={() => { markCameraIsolated(c.id); simAction("camera-isolate", c.id); }}>
+                    <Unplug className="size-4" /> Isolate camera
+                  </Button>
+                )}
+              </div>
+            )}
             <div className="mt-3 flex gap-2 px-1 pb-1">
               <Button variant="secondary" className="flex-1" onClick={() => setViewing(c)}><Eye className="size-4" /> View feed</Button>
               <Button variant="ghost" size="icon" onClick={() => { setList((l) => l.filter((x) => x.id !== c.id)); toast(`${c.id} removed`); }} aria-label={`Remove ${c.name}`}><Trash2 className="size-4 text-critical" /></Button>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
       <p className="mt-10 max-w-4xl text-sm leading-relaxed text-muted-foreground">{PHOTO_CREDITS}</p>
 

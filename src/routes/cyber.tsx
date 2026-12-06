@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from "react";
+import { useSim } from "@/lib/simulation";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   KeyRound,
@@ -120,12 +121,13 @@ function Cyber() {
     }
   }, []);
 
+  const simVersion = useSim().version;
   useEffect(() => {
     loadData();
     // Periodic refresh every 15 seconds
     const interval = setInterval(loadData, 15000);
     return () => clearInterval(interval);
-  }, [loadData]);
+  }, [loadData, simVersion]);
 
   const handleAlertUpdated = (updatedAlert: CyberAlert) => {
     setAlerts((prev) => prev.map((a) => (a.id === updatedAlert.id ? updatedAlert : a)));

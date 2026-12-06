@@ -359,6 +359,54 @@ export function logViolenceEvidence(params: {
   return newEvidence;
 }
 
+/**
+ * Seals a new incident plus a linked evidence row into the hash chain
+ * (used by the guided threat simulation for physical, cyber and correlated events).
+ */
+export function recordIncidentWithEvidence(params: {
+  idPrefix?: string;
+  type: string;
+  kind: EventKind;
+  source: string;
+  severity: Severity;
+  risk: number;
+  description: string;
+  file: string;
+  evidenceKind: EvidenceItem["kind"];
+  tags: string[];
+  snapshotData?: string | undefined;
+}): { incident: Incident; evidence: EvidenceItem } {
+  const now = new Date();
+  const timeStr = `${now.toISOString().slice(0, 10)} ${now.toTimeString().slice(0, 8)}`;
+  const incId = `${params.idPrefix ?? "INC"}-${Date.now().toString().slice(-5)}`;
+  const evId = `EV-${3382 + evidence.length}`;
+  const prevHash = incidents[0]?.hash || "0".repeat(64);
+  const hash = computeIncidentHashSync({
+    id: incId, time: timeStr, type: params.type, source: params.source,
+    severity: params.severity, description: params.description, prevHash,
+  });
+  const ev: EvidenceItem = {
+    id: evId, incident: incId, file: params.file, kind: params.evidenceKind, time: timeStr,
+    hash, verified: true, snapshotData: params.snapshotData, tags: params.tags,
+  };
+  const inc: Incident = {
+    id: incId, time: timeStr, type: params.type, kind: params.kind, source: params.source,
+    risk: params.risk, severity: params.severity, status: "Open", description: params.description,
+    hash, prevHash, signature: `ED25519-SIG-${hash.slice(0, 16)}...${hash.slice(-8)}`,
+    evidenceRef: evId, tampered: false,
+  };
+  evidence.unshift(ev);
+  incidents.unshift(inc);
+  saveEvidence(evidence);
+  saveIncidents(incidents);
+  if (typeof window !== "undefined") {
+    fetch("http://localhost:5005/api/db/evidence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ev) }).catch(() => {});
+    fetch("http://localhost:5005/api/db/incidents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(inc) }).catch(() => {});
+  }
+  evidenceListeners.forEach((fn) => fn([...evidence]));
+  return { incident: inc, evidence: ev };
+}
+
 export function syncWithBackendDb(): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
   return Promise.all([

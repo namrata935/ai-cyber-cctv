@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSim } from "@/lib/simulation";
 import { Cctv, DoorOpen, Eye, KeyRound, Play, RefreshCw, ShieldAlert, UserX, WifiOff } from "lucide-react";
 import { Panel } from "@/components/vms/ui";
 import { cn } from "@/lib/utils";
@@ -76,7 +77,8 @@ export function CyberPhysicalCorrelation() {
     }
   }, [crossOnly]);
 
-  useEffect(() => { void load(); }, [load]);
+  const simVersion = useSim().version;
+  useEffect(() => { void load(); }, [load, simVersion]);
 
   const evaluate = async () => {
     try {

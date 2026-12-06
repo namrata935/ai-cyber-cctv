@@ -854,3 +854,38 @@ export const runPlaybooks = () =>
   getJson<{ hits: PlaybookHit[]; alerts_created: number }>(`/playbooks/evaluate?window_seconds=3600`, { method: "POST" });
 export const fetchInsiderUsers = (days = 7) =>
   getJson<{ days: number; users: InsiderUser[] }>(`/insider/users?days=${days}`);
+
+// ---- Guided simulation helpers ------------------------------------------------
+
+/** POST one security event to the cyber API. Returns false if the backend is unreachable. */
+export async function postSecurityEvent(body: Record<string, unknown>): Promise<boolean> {
+  try {
+    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/security-events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }, 4000);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** POST a physical (camera) event used by the correlation engine. */
+export async function postPhysicalEvent(body: Record<string, unknown>): Promise<boolean> {
+  try {
+    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/physical-events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Admin-Key": ADMIN_API_KEY },
+      body: JSON.stringify(body),
+    }, 4000);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Adds an alert to the in-memory fallback store (used only when the backend is offline). */
+export function injectLocalAlert(alert: CyberAlert): void {
+  mockAlertsStore = [alert, ...mockAlertsStore];
+}

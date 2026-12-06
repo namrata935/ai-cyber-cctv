@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { pageHead } from "@/lib/meta";
+import { simAction, useSim } from "@/lib/simulation";
 
 export const Route = createFileRoute("/incidents")({
   head: pageHead(
@@ -64,6 +65,7 @@ export function Incidents() {
   const [sel, setSel] = useState<Incident | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
+  const sim = useSim();
 
   const rows = useMemo(() => {
     return data.filter((i) => {
@@ -87,13 +89,24 @@ export function Incidents() {
     syncWithBackendDb();
   }, []);
 
+  // During a guided simulation, open the incident the operator is meant to act on.
+  useEffect(() => {
+    if (!sim.waitingFor?.startsWith("incident") || !sim.highlightId || sel?.id === sim.highlightId) return;
+    const target = data.find((i) => i.id === sim.highlightId);
+    if (target) setSel(target);
+  }, [sim.waitingFor, sim.highlightId, data, sel]);
+
   const update = (status: Incident["status"]) => {
     if (!sel) return;
+    const live = seed.find((i) => i.id === sel.id);
+    if (live) live.status = status; // keep the shared store in step so the change survives navigation
     const next = data.map((i) => (i.id === sel.id ? { ...i, status } : i));
     setData(next);
     saveIncidents(next);
     setSel({ ...sel, status });
     toast.success(`${sel.id} marked ${status}`);
+    if (status === "Investigating") simAction("incident-investigate", sel.id);
+    if (status === "Resolved") simAction("incident-resolve", sel.id);
   };
 
   const handleCopyHash = (text: string) => {
@@ -216,7 +229,9 @@ export function Incidents() {
             <li key={i.id}>
               <button
                 onClick={() => setSel(i)}
+                data-sim={i.id === sim.highlightId && sim.status !== "idle" ? "incident-row" : undefined}
                 className={cn(
+                  i.id === sim.highlightId && sim.status !== "idle" && "ring-2 ring-primary/60",
                   "group flex w-full flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl 2xl:flex-nowrap border bg-white/[0.025] px-5 py-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:bg-white/[0.05]",
                   sel?.id === i.id && "border-primary/60 bg-white/[0.06]",
                   i.tampered && "border-critical/40 bg-critical/[0.05]",
@@ -429,6 +444,7 @@ export function Incidents() {
                     <Button
                       className="flex-1"
                       variant="secondary"
+                      data-sim="incident-investigate"
                       onClick={() => update("Investigating")}
                       disabled={sel.status === "Investigating"}
                     >
@@ -436,6 +452,7 @@ export function Incidents() {
                     </Button>
                     <Button
                       className="flex-1"
+                      data-sim="incident-resolve"
                       onClick={() => update("Resolved")}
                       disabled={sel.status === "Resolved"}
                     >

@@ -212,3 +212,14 @@
 
 .recharts-area-curve, .recharts-line-curve { stroke-width: 3; }
 .recharts-cartesian-grid line { stroke-opacity: 0.55; }
+
+/* Guided simulation */
+@keyframes sim-pop { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
+.sim-pop { animation: sim-pop 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes sim-ping { 0% { opacity: 0.8; transform: scale(1); } 100% { opacity: 0; transform: scale(1.25); } }
+.sim-ping { animation: sim-ping 1.6s ease-out infinite; }
+@keyframes sim-load { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+.sim-load { animation: sim-load 1.4s ease-in-out infinite; }
+@keyframes page-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.page-in { animation: page-in 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) { .sim-pop, .sim-ping, .sim-load, .page-in { animation: none !important; } }
