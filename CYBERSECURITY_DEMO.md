@@ -1,0 +1,299 @@
+# Cybersecurity Monitor: Demo and Explanation
+
+This guide starts the local cybersecurity backend with SQLite, generates controlled demo events, and explains what the system does. All commands below are for **PowerShell on your own computer**. They send requests only to `localhost`; they do not attack a real account, VMS, or camera.
+
+## What the cybersecurity feature does
+
+The feature monitors events associated with a Video Management System (VMS), such as login attempts, video views, denied actions, and camera status events.
+
+The demo flow is:
+
+1. A test request or event reaches the FastAPI backend.
+2. The backend records a security event in the configured database.
+3. Rule-based detection checks the new event against recent events.
+4. When a rule matches, the backend stores an alert.
+5. The React Cybersecurity Monitor fetches events, alerts, and summaries so an operator can review the activity and acknowledge or resolve alerts.
+
+An **event** is one recorded activity, such as one failed login. An **alert** is a detection result created when one or more events match a rule. Several events can therefore produce one alert. The current backend does not deduplicate repeated alerts after a threshold has been crossed, so later matching events can create additional alert rows.
+
+### Rule descriptions
+
+The thresholds below are the code defaults. They can be changed in backend configuration.
+
+| Rule | Current trigger | Demo scenario |
+| --- | --- | --- |
+| Brute force | More than 5 failed logins from one source IP, or against one account, within 60 seconds | 6 failed logins for one demo account |
+| Credential stuffing | Failed logins from one IP across at least 3 distinct usernames within 120 seconds | 3 different demo usernames from one source IP |
+| Impossible access | Successful events for one user from at least 2 distinct IPs within 300 seconds | 2 successful demo logins from different example IPs |
+| Mass video access | More than 10 successful video views/downloads by one user within 600 seconds | 11 demo video-view requests |
+| Privilege abuse | At least 3 permission-denied events for a user within 300 seconds | 3 requests denied by the demo video route |
+| Camera tampering | A `CAMERA_OFFLINE` event triggers immediately | Submit a synthetic offline event |
+
+The “impossible access” rule checks for distinct IP addresses in a time window; it does not calculate geographic distance or prove that travel was physically impossible.
+
+### Identity graph
+
+The identity graph is built from recorded events. It visualizes relationships among users, device fingerprints, IP identifiers, and cameras—for example, which user and device were associated with an event involving a camera. It helps an operator explore context around activity. It does not independently detect attacks or prove that a connected entity is compromised.
+
+### Isolation Forest
+
+The Isolation Forest detector is a separate ML component. The evaluation script generates synthetic event histories and reports how the model scores those examples. The current real-time event-processing path does not call the Isolation Forest, so running the evaluation does not create live ML alerts in the frontend. Present it separately from the rule-based demo.
+
+## What is live and what is demo data
+
+- **Backend rule processing and persistence:** real local code. Events accepted by the backend are stored in the configured database, and rule matches create stored alert records.
+- **PowerShell scenarios below:** synthetic test traffic sent to local demo routes or synthetic events submitted to local ingestion. They exercise backend processing; they are not real attacks.
+- **Login and video endpoints:** demo hooks, not the authentication or video service of a real VMS.
+- **Camera-offline scenario:** submits an offline event; it does not disconnect a camera.
+- **Heartbeat timeout:** the rule function exists, but there is no scheduled scanner in the current app that periodically detects stopped heartbeats. The heartbeat route only demonstrates recording a heartbeat event.
+- **Identity graph:** built by the backend from stored events. If the graph API is unavailable, the frontend can fall back to mock graph data.
+- **Recent platform events feed:** fetched from the backend security-events API. It refreshes with Sync and the page's 15-second refresh. It displays an empty/error state instead of invented ticker lines when the API has no data or is unavailable.
+- **Camera Cyber Health panel:** still uses hardcoded mock camera records; it does not read camera state from the backend or a physical camera.
+- **Charts and seeded records:** some charts use generated/static demo data. On an empty database the backend seeds example records. The page may also fall back to local mock alerts if its backend requests fail. A green backend health indicator confirms the health endpoint responded; it does not guarantee every panel is using live backend data.
+
+The backend stores IPs as keyed pseudonymous values for privacy. The displayed IP identifier may therefore be a masked value or a hash rather than the original address.
+
+## Start the demo
+
+Open three PowerShell windows and leave the backend and frontend windows running.
+
+### Window 1: backend with SQLite
+
+From the repository's `cyber_analytics` folder, select SQLite for this PowerShell session and start FastAPI:
+
+```powershell
+cd D:\7thsem\screenshot-to-soul-1078\cyber_analytics
+$env:DATABASE_URL = "sqlite:///./cyber_analytics.db"
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload
+```
+
+Keep this window open. The database file is `cyber_analytics\cyber_analytics.db`.
+
+### Window 2: frontend
+
+```powershell
+cd D:\7thsem\screenshot-to-soul-1078
+npm run dev
+```
+
+Open the local URL printed by Vite and navigate to `/cyber`. Confirm the page shows **BACKEND CONNECTED**. If it shows **OFFLINE FALLBACK MODE**, stop and fix the backend connection before presenting live backend results.
+
+### Window 3: simulation commands
+
+In a third PowerShell window, set the local API address and define helpers used by the scenarios:
+
+```powershell
+$api = "http://localhost:8001"
+$admin = @{ "X-Admin-Key" = "dev-admin-key" }
+Invoke-RestMethod "$api/health"
+
+function Send-FailedLogin($username, $ip) {
+  $body = @{ username = $username; password = "wrong-demo-password" } |
+    ConvertTo-Json -Compress
+  try {
+    Invoke-RestMethod "$api/api/v1/auth/login" -Method Post `
+      -Headers @{ "X-Forwarded-For" = $ip } `
+      -ContentType "application/json" -Body $body | Out-Null
+  } catch {
+    # HTTP 401 is expected for these demo failures.
+  }
+}
+
+function Send-SecurityEvent($body) {
+  Invoke-RestMethod "$api/api/v1/security-events" -Method Post `
+    -ContentType "application/json" `
+    -Body ($body | ConvertTo-Json -Depth 5 -Compress)
+}
+```
+
+Use the same window for all scenarios so `$api`, `$admin`, and the helper functions remain available. The `X-Forwarded-For` values below are reserved example addresses used to distinguish local scenarios. The backend currently trusts this header, so keep this setup local and do not expose it to untrusted clients.
+
+## Run each rule-based scenario
+
+After each scenario, click **Sync** on `/cyber`. Check both the **Security Alerts & Anomaly Feed** and the **Recent platform events** feed. Requests that are expected to fail are caught by PowerShell so the sequence continues.
+
+### 1. Brute force
+
+Six failed logins from one example source address for one demo account:
+
+```powershell
+1..6 | ForEach-Object {
+  Send-FailedLogin "demo-brute-user" "198.51.100.10"
+}
+```
+
+Look for a `RULE_BRUTE_FORCE` alert. The six requests are six events; the threshold should first be crossed on the sixth event if no earlier failures from that example IP are in the database window.
+
+### 2. Credential stuffing
+
+Three different usernames receive failed logins from the same example address:
+
+```powershell
+"demo-user-a", "demo-user-b", "demo-user-c" | ForEach-Object {
+  Send-FailedLogin $_ "198.51.100.20"
+}
+```
+
+Look for a `RULE_CREDENTIAL_STUFFING` alert.
+
+### 3. Impossible access
+
+The demo login accepts the password `correct`. These are successful requests to a demo endpoint, not real user authentication:
+
+```powershell
+foreach ($ip in @("198.51.100.31", "198.51.100.32")) {
+  $body = @{
+    username = "demo-travel-user"
+    user_id = "demo-travel-user"
+    password = "correct"
+  } | ConvertTo-Json -Compress
+
+  Invoke-RestMethod "$api/api/v1/auth/login" -Method Post `
+    -Headers @{ "X-Forwarded-For" = $ip } `
+    -ContentType "application/json" -Body $body
+}
+```
+
+Look for a `RULE_IMPOSSIBLE_ACCESS` alert.
+
+### 4. Mass video access
+
+This calls the demo video-view route 11 times for one user. It does not retrieve video footage:
+
+```powershell
+1..11 | ForEach-Object {
+  Invoke-RestMethod "$api/api/v1/videos/demo-video-$_" -Method Get `
+    -Headers @{
+      "X-User-Id" = "demo-export-user"
+      "X-Forwarded-For" = "198.51.100.40"
+    } | Out-Null
+}
+```
+
+Look for a `RULE_MASS_EXPORT` alert.
+
+### 5. Privilege abuse
+
+The demo video route returns HTTP 403 when `X-Role` is `denied`. Three denials for the same user trigger the rule:
+
+```powershell
+1..3 | ForEach-Object {
+  try {
+    Invoke-RestMethod "$api/api/v1/videos/demo-restricted-video" -Method Get `
+      -Headers @{
+        "X-User-Id" = "demo-denied-user"
+        "X-Role" = "denied"
+        "X-Forwarded-For" = "198.51.100.50"
+      } | Out-Null
+  } catch {
+    # HTTP 403 is expected and recorded by the backend middleware.
+  }
+}
+```
+
+Look for a `RULE_PRIVILEGE_ABUSE` alert.
+
+### 6. Camera offline event
+
+This directly submits an example event. It does not disconnect a physical camera:
+
+```powershell
+Send-SecurityEvent @{
+  event_type = "CAMERA_OFFLINE"
+  camera_id = "CAM-DEMO-01"
+  ip_address = "198.51.100.60"
+  success = $false
+  metadata = @{ reason = "Authorized local demo event" }
+}
+```
+
+Look for a `RULE_CAMERA_TAMPERING` alert associated with `CAM-DEMO-01`.
+
+## Demonstrate heartbeat recording and the identity graph
+
+### Record a heartbeat
+
+This records a heartbeat event for a demo camera; it does not contact a real camera:
+
+```powershell
+Invoke-RestMethod "$api/api/v1/cameras/CAM-DEMO-02/heartbeat" `
+  -Method Post -ContentType "application/json" `
+  -Body '{"camera_id":"CAM-DEMO-02"}'
+```
+
+Click **Sync** and look for `CAMERA_HEARTBEAT` in **Recent platform events**. Stopping heartbeats and waiting will not automatically raise a timeout alert in the current app because the scheduled scan is not implemented.
+
+### Add graph context
+
+Submit an event that links a demo user to a camera:
+
+```powershell
+Send-SecurityEvent @{
+  event_type = "VIDEO_VIEW"
+  user_id = "demo-graph-user"
+  username_attempted = "demo-graph-user"
+  camera_id = "CAM-DEMO-GRAPH"
+  video_id = "demo-video"
+  ip_address = "198.51.100.70"
+  success = $true
+  metadata = @{ source = "local classroom demo" }
+}
+```
+
+Click **Sync**, then open **Identity & Blast Radius Graph**. The graph should show the user, camera, and related event entities. To query the graph API directly:
+
+```powershell
+Invoke-RestMethod "$api/api/v1/graph/identity?camera_id=CAM-DEMO-GRAPH" `
+  -Headers $admin
+```
+
+## Review, summarize, and triage alerts
+
+List recent alerts and view a one-day summary directly from the backend:
+
+```powershell
+Invoke-RestMethod "$api/api/v1/alerts?limit=30" -Headers $admin
+Invoke-RestMethod "$api/api/v1/alerts/stats/summary?days=1" -Headers $admin
+```
+
+To acknowledge the newest brute-force alert from this demo:
+
+```powershell
+$alert = Invoke-RestMethod `
+  "$api/api/v1/alerts?rule_id=RULE_BRUTE_FORCE&limit=20" `
+  -Headers $admin | Select-Object -First 1
+
+if ($alert) {
+  Invoke-RestMethod "$api/api/v1/alerts/$($alert.id)/status" -Method Patch `
+    -Headers $admin `
+    -ContentType "application/json" `
+    -Body '{"status":"acknowledged"}'
+} else {
+  Write-Host "No brute-force alert found. Run the brute-force scenario first."
+}
+```
+
+The frontend also has controls to acknowledge and resolve alerts. Explain that **acknowledged** means an operator is investigating; **resolved** means the operator has finished handling it.
+
+## Run the Isolation Forest evaluation separately
+
+From the repository root:
+
+```powershell
+cd D:\7thsem\screenshot-to-soul-1078\cyber_analytics
+..\.venv\Scripts\python.exe scripts/generate_synthetic_logs.py
+```
+
+This runs an offline evaluation against generated histories and attacks, then prints evaluation results. It does not send ML alerts to the frontend.
+
+## Suggested explanation for a presentation
+
+> “The rule-based monitor records activity such as failed logins, denied access, video views, and camera events. It checks recent event patterns against rules. When a pattern crosses a threshold, it stores an alert for an operator to review. The identity graph adds context by showing relationships among users, devices, network identifiers, and cameras. In this classroom demo, I generate controlled example events against local demo endpoints; the backend processing is real, but the activity is simulated. The Isolation Forest evaluation is a separate offline demonstration.”
+
+## Important limitations
+
+- This project is a prototype, not a production CCTV security system. Do not point these commands at a real VMS, camera, or account.
+- The demo admin key is present in frontend code, some demo routes are unauthenticated, and `X-Forwarded-For` is trusted. These are not production-safe settings.
+- Alert generation is not deduplicated, so repeated requests after a threshold may create multiple alert records.
+- Camera health is mock data, offline events are submitted examples, and automatic heartbeat-timeout monitoring is not scheduled.
+- The ML evaluation is not connected to real-time event ingestion.

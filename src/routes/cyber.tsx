@@ -42,7 +42,7 @@ import {
   axisProps,
   StatusDot,
 } from "@/components/vms/ui";
-import { terminalLines, hourly } from "@/lib/mock-data";
+import { hourly } from "@/lib/mock-data";
 import { pageHead } from "@/lib/meta";
 import { cn } from "@/lib/utils";
 import {
@@ -51,11 +51,13 @@ import {
   type GraphResponse,
   type CameraCyberHealth,
   type BackendStatus,
+  type PlatformSecurityEvent,
   checkBackendStatus,
   fetchAlerts,
   fetchAlertSummary,
   fetchIdentityGraph,
   fetchCameraCyberHealth,
+  fetchPlatformSecurityEvents,
 } from "@/lib/cyber-api";
 import { CyberAlertsFeed } from "@/components/vms/CyberAlertsFeed";
 import { IdentityGraphVisualizer } from "@/components/vms/IdentityGraphVisualizer";
@@ -71,6 +73,14 @@ export const Route = createFileRoute("/cyber")({
 
 type ActiveTab = "alerts" | "graph" | "cameras";
 
+function describePlatformEvent(event: PlatformSecurityEvent) {
+  const maskedIp = typeof event.metadata?.masked_ip === "string" ? event.metadata.masked_ip : null;
+  const subject = [event.username_attempted || event.user_id, event.camera_id, maskedIp]
+    .filter(Boolean)
+    .join(" · ");
+  return `${event.event_type}${subject ? ` · ${subject}` : ""} · ${event.success ? "success" : "failed"}`;
+}
+
 function Cyber() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("alerts");
   const [backendStatus, setBackendStatus] = useState<BackendStatus>({
@@ -83,30 +93,21 @@ function Cyber() {
   const [summary, setSummary] = useState<AlertSummaryStats | null>(null);
   const [graphData, setGraphData] = useState<GraphResponse | null>(null);
   const [cameraHealth, setCameraHealth] = useState<CameraCyberHealth[]>([]);
+  const [platformEvents, setPlatformEvents] = useState<PlatformSecurityEvent[]>([]);
+  const [platformEventsError, setPlatformEventsError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-
-  // Live Terminal Lines Ticker
-  const [lines, setLines] = useState(() => terminalLines.slice(0, 5).map((l, i) => ({ id: i, l })));
-  useEffect(() => {
-    let n = 5;
-    const t = setInterval(() => {
-      const ts = new Date().toISOString().slice(11, 19);
-      setLines((p) => [...p.slice(-13), { id: n, l: `${ts} ${terminalLines[n % terminalLines.length]}` }]);
-      n++;
-    }, 2400);
-    return () => clearInterval(t);
-  }, []);
 
   // Fetch all cyber data
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [bStatus, alertsRes, sumRes, graphRes, cams] = await Promise.all([
+      const [bStatus, alertsRes, sumRes, graphRes, cams, eventFeed] = await Promise.all([
         checkBackendStatus(),
         fetchAlerts(),
         fetchAlertSummary(),
         fetchIdentityGraph(),
         fetchCameraCyberHealth(),
+        fetchPlatformSecurityEvents(),
       ]);
 
       setBackendStatus(bStatus);
@@ -114,6 +115,8 @@ function Cyber() {
       setSummary(sumRes.summary);
       setGraphData(graphRes.graph);
       setCameraHealth(cams);
+      setPlatformEvents(eventFeed.events);
+      setPlatformEventsError(eventFeed.error);
     } catch (err) {
       console.error("Failed to load cybersecurity data:", err);
     } finally {
@@ -249,7 +252,10 @@ function Cyber() {
         <KpiCard
           label="Top Suspicious IP"
           value={
-            <span className="font-mono text-base font-bold text-cyan">
+            <span
+              className="break-all font-mono text-base font-bold text-cyan"
+              title={topSuspiciousIp.ip_address}
+            >
               {topSuspiciousIp.ip_address}
             </span>
           }
@@ -425,25 +431,36 @@ function Cyber() {
             </Panel>
           </div>
 
-          {/* Live Terminal Output Ticker */}
-          <Panel title="Live platform event ticker (IDS / Auth / RTSP Handshakes)">
-            <div className="h-32 overflow-hidden rounded-md border bg-terminal p-3 font-mono text-sm leading-6">
-              {lines.map(({ id, l }) => (
-                <p
-                  key={id}
-                  className={
-                    l.includes("[CORR]") || l.includes("DROP")
-                      ? "text-critical"
-                      : l.includes("[AUTH]")
-                      ? "text-warning"
-                      : "text-success"
-                  }
-                >
-                  <span className="text-muted-foreground">$ </span>
-                  {l}
-                </p>
-              ))}
-              <p className="animate-pulse text-cyan">▋</p>
+          <Panel
+            title="Recent platform events"
+            action={<span className="text-sm text-muted-foreground">Backend feed · refreshes every 15s</span>}
+          >
+            <div className="h-32 space-y-1 overflow-y-auto rounded-md border bg-terminal p-3 font-mono text-sm leading-6">
+              {platformEventsError ? (
+                <p className="text-warning">{platformEventsError}</p>
+              ) : platformEvents.length === 0 ? (
+                <p className="text-muted-foreground">No platform events recorded yet.</p>
+              ) : (
+                platformEvents.map((event) => (
+                  <p
+                    key={event.id}
+                    className={cn(
+                      "break-all",
+                      event.event_type === "CAMERA_OFFLINE"
+                        ? "text-critical"
+                        : event.success
+                        ? "text-success"
+                        : "text-warning"
+                    )}
+                    title={describePlatformEvent(event)}
+                  >
+                    <span className="text-muted-foreground">
+                      {new Date(event.timestamp).toLocaleTimeString()} · {" "}
+                    </span>
+                    {describePlatformEvent(event)}
+                  </p>
+                ))
+              )}
             </div>
           </Panel>
 

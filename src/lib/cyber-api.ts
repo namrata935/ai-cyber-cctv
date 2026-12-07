@@ -83,6 +83,18 @@ export interface BackendStatus {
   checked_at: string;
 }
 
+export interface PlatformSecurityEvent {
+  id: string;
+  timestamp: string;
+  event_type: string;
+  user_id: string | null;
+  username_attempted: string | null;
+  ip_address: string;
+  camera_id: string | null;
+  success: boolean;
+  metadata: Record<string, unknown> | null;
+}
+
 const BACKEND_BASE_URL =
   (typeof window !== "undefined" && (window as any).__CYBER_API_URL__) ||
   "http://localhost:8001/api/v1";
@@ -445,6 +457,26 @@ export async function checkBackendStatus(): Promise<BackendStatus> {
     message: "Backend offline — running in local simulated SOC telemetry mode",
     checked_at: new Date().toISOString(),
   };
+}
+
+/** Fetch recent security events for the platform activity feed. No mock fallback. */
+export async function fetchPlatformSecurityEvents(): Promise<{
+  events: PlatformSecurityEvent[];
+  error: string | null;
+}> {
+  try {
+    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/security-events?limit=14`, {
+      headers: { "X-Admin-Key": ADMIN_API_KEY, Accept: "application/json" },
+    }, 4000);
+
+    if (!res.ok) {
+      return { events: [], error: `Event feed unavailable (HTTP ${res.status}).` };
+    }
+
+    return { events: (await res.json()) as PlatformSecurityEvent[], error: null };
+  } catch {
+    return { events: [], error: "Event feed unavailable. Check the backend connection." };
+  }
 }
 
 /** Fetch alert list with optional filters */
