@@ -45,3 +45,6 @@ cyber_analytics/.env
 *.sln
 *.sw?
 *.db
+
+# Large local CCTV footage (transcoded, not committed)
+public/footage/
