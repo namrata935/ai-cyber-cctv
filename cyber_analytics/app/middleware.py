@@ -10,6 +10,7 @@ from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
+from app.config import settings
 from app.database import SessionLocal
 from app.events import log_security_event
 from app.models import EventType
@@ -57,11 +58,23 @@ _ROUTE_RULES: list[tuple[re.Pattern[str], str, Callable[[int], EventType | None]
 ]
 
 
+_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
+
+
 def client_ip(request: Request) -> str:
+    """The caller's IP. X-Forwarded-For is honoured only from a trusted proxy, so a
+    client cannot pick its own IP to dodge or frame per-IP detection rules.
+
+    In demo mode, localhost counts as a trusted proxy so the local PowerShell
+    scenarios can simulate several source addresses.
+    """
+    peer = request.client.host if request.client else "unknown"
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
+    if forwarded and (
+        peer in settings.trusted_proxy_set or (settings.demo_mode and peer in _LOOPBACK)
+    ):
         return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return peer
 
 
 def _safe_json(raw: bytes) -> dict[str, Any]:
@@ -80,6 +93,12 @@ class SecurityEventMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         path = request.url.path
         method = request.method.upper()
+
+        # Auto-logging only serves the demo VMS hook routes. Outside demo mode real
+        # services report events through POST /security-events with an ingest key,
+        # so unauthenticated requests here must not be able to create events.
+        if not settings.demo_mode:
+            return await call_next(request)
 
         # Fast path: bypass for OPTIONS preflights, health, alerts, graph, and docs
         if (

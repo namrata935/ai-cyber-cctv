@@ -9,5 +9,6 @@
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
 
-- Secure VMS is frontend-only: all data comes from `src/lib/mock-data.ts` (labelled DEMO DATA); no backend calls. Why: prototype scope.
+- Secure VMS has three parts: the React frontend (`src/`), the Flask model + auth server (`model_server.py`, `vms_db.py`, port 5005, proxied by Vite under `/api/auth`, `/api/model`, `/api/ai`) and the FastAPI cyber-analytics backend (`cyber_analytics/`, port 8001). Some panels still use `src/lib/mock-data.ts` (labelled DEMO DATA) or fall back to it when a backend is offline. Why: the project is moving from mock data to real CCTV integration phase by phase.
+- Real services report security events to `POST /api/v1/security-events` with the `X-Ingest-Key` header (`CYBER_INGEST_API_KEY`). `DEMO_MODE=true` (the default) keeps the fake VMS hook routes and keyless ingestion for the classroom demo; `DEMO_MODE=false` disables them and refuses to start with default secrets. Why: demo traffic must never be possible in a real deployment.
 - Shared VMS UI lives in `src/components/vms/`; the app shell wraps every route in `__root.tsx`. Why: one consistent SOC layout.

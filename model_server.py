@@ -131,6 +131,51 @@ def forward_to_cyber(camera_id: str, event_type: str, severity: str, score: floa
     threading.Thread(target=_post, daemon=True).start()
 
 
+CYBER_INGEST_KEY = os.environ.get("CYBER_INGEST_API_KEY", "dev-ingest-key")
+_LOOPBACK = {"127.0.0.1", "::1"}
+
+
+def _client_ip() -> str:
+    """The end user's IP. The Vite dev proxy runs on this machine and adds
+    X-Forwarded-For, so trust that header only when the direct peer is loopback."""
+    peer = request.remote_addr or "unknown"
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if forwarded and peer in _LOOPBACK:
+        return forwarded.split(",")[0].strip()
+    return peer
+
+
+def report_security_event(event_type: str, *, success: bool, username_attempted: str | None = None,
+                          user_id: str | None = None, metadata: Dict[str, Any] | None = None) -> None:
+    """Send a real platform event (login, logout...) to the cyber-analytics service so its
+    detection rules run on genuine activity. Best effort: never blocks or fails the request."""
+    import json
+    import threading
+    import urllib.request
+
+    payload = {
+        "event_type": event_type,
+        "success": success,
+        "username_attempted": (username_attempted or "")[:128] or None,
+        "user_id": user_id,
+        "ip_address": _client_ip(),
+        "user_agent": request.headers.get("User-Agent", "")[:512],
+        "metadata": {"source": "vms-auth", **(metadata or {})},
+    }
+
+    def _post():
+        try:
+            req = urllib.request.Request(
+                f"{CYBER_API_URL}/security-events", data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json", "X-Ingest-Key": CYBER_INGEST_KEY},
+                method="POST")
+            urllib.request.urlopen(req, timeout=2).read()
+        except Exception as exc:  # cyber service offline is fine
+            logger.debug("security event forward skipped: %s", exc)
+
+    threading.Thread(target=_post, daemon=True).start()
+
+
 @app.route("/api/model/metrics", methods=["GET"])
 def model_metrics():
     """Returns validation metrics computed from ai_engine.training.evaluate."""
@@ -187,6 +232,8 @@ def auth_register():
         user = vms_db.create_user(data.get("username", ""), data.get("email", ""),
                                   data.get("fullName", ""), data.get("password", ""))
         session = vms_db.login(user["username"], data.get("password", ""))
+        report_security_event("LOGIN_SUCCESS", success=True, username_attempted=user["username"],
+                              user_id=user["username"], metadata={"via": "register", "role": user["role"]})
         return jsonify({"status": "success", **session}), 201
     except vms_db.AuthError as e:
         return jsonify({"status": "error", "message": e.message}), e.status
@@ -195,10 +242,17 @@ def auth_register():
 @app.route("/api/auth/login", methods=["POST"])
 def auth_login():
     data = request.get_json(silent=True) or {}
+    attempted = str(data.get("username", "") or "").strip()
     try:
-        session = vms_db.login(data.get("username", ""), data.get("password", ""))
+        session = vms_db.login(attempted, data.get("password", ""))
+        user = session["user"]
+        report_security_event("LOGIN_SUCCESS", success=True, username_attempted=attempted,
+                              user_id=user["username"], metadata={"role": user["role"]})
         return jsonify({"status": "success", **session})
     except vms_db.AuthError as e:
+        reason = "account_locked" if e.status == 429 else "invalid_credentials"
+        report_security_event("LOGIN_FAILED", success=False, username_attempted=attempted,
+                              metadata={"reason": reason})
         return jsonify({"status": "error", "message": e.message}), e.status
 
 
@@ -212,7 +266,12 @@ def auth_me():
 
 @app.route("/api/auth/logout", methods=["POST"])
 def auth_logout():
-    vms_db.logout(_bearer_token())
+    token = _bearer_token()
+    user = vms_db.get_user_for_token(token)
+    vms_db.logout(token)
+    if user:
+        report_security_event("LOGOUT", success=True, username_attempted=user["username"],
+                              user_id=user["username"])
     return jsonify({"status": "success"})
 
 

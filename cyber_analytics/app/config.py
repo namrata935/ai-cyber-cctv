@@ -9,6 +9,18 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://vms:vms@localhost:5432/cyber_analytics"
     cyber_hmac_secret: str = "dev-hmac-change-me"
     cyber_admin_api_key: str = "dev-admin-key"
+    # Shared secret that collectors (auth server, camera pollers, syslog relays) send
+    # as X-Ingest-Key when posting security events.
+    cyber_ingest_api_key: str = "dev-ingest-key"
+
+    # DEMO_MODE=true keeps the classroom demo working: fake VMS hook routes
+    # (/auth/login, /videos, /cameras/*/heartbeat...), keyless event ingestion and
+    # X-Forwarded-For from localhost. Set DEMO_MODE=false for a real deployment.
+    demo_mode: bool = True
+    # Fill an empty database with example events/alerts at startup (demo mode only).
+    seed_demo_data: bool = True
+    # Comma-separated IPs of reverse proxies allowed to set X-Forwarded-For.
+    trusted_proxies: str = ""
 
     # Detection rule thresholds (configurable via env / .env)
     rule_brute_force_window_seconds: int = 60
@@ -29,6 +41,23 @@ class Settings(BaseSettings):
     story_gap_seconds: int = 900
     playbook_window_seconds: int = 900
     insider_mass_download_threshold: int = 3
+
+
+    @property
+    def trusted_proxy_set(self) -> frozenset[str]:
+        return frozenset(p.strip() for p in self.trusted_proxies.split(",") if p.strip())
+
+
+DEFAULT_SECRETS = {
+    "cyber_hmac_secret": "dev-hmac-change-me",
+    "cyber_admin_api_key": "dev-admin-key",
+    "cyber_ingest_api_key": "dev-ingest-key",
+}
+
+
+def insecure_default_secrets(s: "Settings") -> list[str]:
+    """Names of secrets still set to their public development defaults."""
+    return [name for name, default in DEFAULT_SECRETS.items() if getattr(s, name) == default]
 
 
 settings = Settings()

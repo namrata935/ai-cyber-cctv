@@ -43,7 +43,8 @@ The Isolation Forest detector is a separate ML component. The evaluation script 
 
 - **Backend rule processing and persistence:** real local code. Events accepted by the backend are stored in the configured database, and rule matches create stored alert records.
 - **PowerShell scenarios below:** synthetic test traffic sent to local demo routes or synthetic events submitted to local ingestion. They exercise backend processing; they are not real attacks.
-- **Login and video endpoints:** demo hooks, not the authentication or video service of a real VMS.
+- **Real app logins:** signing in, failing to sign in and signing out on the app's own login page are real events. The Flask auth server (`model_server.py`) sends them to the backend with the browser's IP, so typing a wrong password 6 times within a minute raises a real `RULE_BRUTE_FORCE` alert. Try it from a phone on the same Wi-Fi using the Network URL Vite prints to see a different source IP.
+- **Demo login and video endpoints (`/api/v1/auth/login`, `/api/v1/videos/...`):** demo hooks, not the authentication or video service of a real VMS. They exist only while `DEMO_MODE` is on.
 - **Camera-offline scenario:** submits an offline event; it does not disconnect a camera.
 - **Heartbeat timeout:** the rule function exists, but there is no scheduled scanner in the current app that periodically detects stopped heartbeats. The heartbeat route only demonstrates recording a heartbeat event.
 - **Identity graph:** built by the backend from stored events. If the graph API is unavailable, the frontend can fall back to mock graph data.
@@ -290,10 +291,23 @@ This runs an offline evaluation against generated histories and attacks, then pr
 
 > “The rule-based monitor records activity such as failed logins, denied access, video views, and camera events. It checks recent event patterns against rules. When a pattern crosses a threshold, it stores an alert for an operator to review. The identity graph adds context by showing relationships among users, devices, network identifiers, and cameras. In this classroom demo, I generate controlled example events against local demo endpoints; the backend processing is real, but the activity is simulated. The Isolation Forest evaluation is a separate offline demonstration.”
 
+## Demo mode and real deployments
+
+The backend reads these settings from environment variables (or `cyber_analytics/.env`):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `DEMO_MODE` | `true` | Enables the demo hook routes, keyless event ingestion, example seed data and `X-Forwarded-For` from localhost. Everything in this guide needs it on. |
+| `SEED_DEMO_DATA` | `true` | In demo mode, fill an empty database with example events and alerts at startup. Set `false` to see only real activity. |
+| `CYBER_INGEST_API_KEY` | `dev-ingest-key` | Key that collectors send as `X-Ingest-Key` when posting events. The Flask auth server reads the same variable. |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy IPs allowed to set `X-Forwarded-For`. |
+
+With `DEMO_MODE=false` the demo routes return 404, `POST /api/v1/security-events` requires the ingest key, `X-Forwarded-For` is ignored unless it comes from a trusted proxy, and the backend refuses to start while `CYBER_HMAC_SECRET`, `CYBER_ADMIN_API_KEY` or `CYBER_INGEST_API_KEY` still have their default values. Note that the in-browser guided simulation posts events without a key, so it only works in demo mode.
+
 ## Important limitations
 
 - This project is a prototype, not a production CCTV security system. Do not point these commands at a real VMS, camera, or account.
-- The demo admin key is present in frontend code, some demo routes are unauthenticated, and `X-Forwarded-For` is trusted. These are not production-safe settings.
+- The demo admin key is present in frontend code. With `DEMO_MODE` on, demo routes are unauthenticated and localhost may set `X-Forwarded-For`; these are not production-safe settings (see the previous section).
 - Alert generation is not deduplicated, so repeated requests after a threshold may create multiple alert records.
 - Camera health is mock data, offline events are submitted examples, and automatic heartbeat-timeout monitoring is not scheduled.
 - The ML evaluation is not connected to real-time event ingestion.

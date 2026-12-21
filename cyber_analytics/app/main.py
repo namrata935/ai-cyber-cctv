@@ -1,25 +1,42 @@
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.config import insecure_default_secrets, settings
 from app.database import SessionLocal, engine
 from app.middleware import SecurityEventMiddleware
 from app.models import Base
 from app.routers import alerts, correlation, events, graph, vms_hooks
 from app.seed import seed_correlation_if_empty, seed_database_if_empty
 
+logger = logging.getLogger("cyber_analytics")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    weak = insecure_default_secrets(settings)
+    if settings.demo_mode:
+        logger.warning(
+            "DEMO_MODE is on: demo VMS routes, keyless ingestion and localhost "
+            "X-Forwarded-For are enabled. Set DEMO_MODE=false for a real deployment."
+        )
+    elif weak:
+        raise RuntimeError(
+            "Refusing to start with DEMO_MODE=false while these secrets use public "
+            f"defaults: {', '.join(n.upper() for n in weak)}"
+        )
     # Ensure tables exist
     Base.metadata.create_all(bind=engine)
-    # Seed initial data if empty
-    db = SessionLocal()
-    try:
-        seed_database_if_empty(db)
-        seed_correlation_if_empty(db)
-    finally:
-        db.close()
+    # Seed example data into an empty database, for demos only: a real deployment
+    # must not show invented alerts.
+    if settings.demo_mode and settings.seed_demo_data:
+        db = SessionLocal()
+        try:
+            seed_database_if_empty(db)
+            seed_correlation_if_empty(db)
+        finally:
+            db.close()
     yield
 
 

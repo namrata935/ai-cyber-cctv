@@ -5,10 +5,13 @@ so auth/video/camera calls can be logged automatically, and so other services ha
 a stable URL shape to proxy through or mirror.
 """
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
-router = APIRouter(prefix="/api/v1", tags=["vms-hooks"])
+from app.deps import require_demo_mode
+
+# Demo-only: these stand in for a real VMS and return 404 when DEMO_MODE is off.
+router = APIRouter(prefix="/api/v1", tags=["vms-hooks"], dependencies=[Depends(require_demo_mode)])
 
 
 class LoginBody(BaseModel):

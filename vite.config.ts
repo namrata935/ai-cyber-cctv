@@ -22,6 +22,8 @@ export default defineConfig({
         "/api/auth": {
           target: "http://127.0.0.1:5005",
           changeOrigin: true,
+          // Pass the browser's IP to the auth server so login events record it.
+          xfwd: true,
         },
         "/api/ai": {
           target: "http://127.0.0.1:5005",

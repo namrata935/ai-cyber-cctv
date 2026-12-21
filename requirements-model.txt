@@ -1,0 +1,11 @@
+# Python packages for model_server.py (Flask auth + AI detection). Use Python 3.12.
+flask
+flask-cors
+pillow
+numpy
+opencv-python
+scipy
+ultralytics
+tensorflow
+mediapipe
+albumentations
