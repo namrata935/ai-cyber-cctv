@@ -1,15 +1,32 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.detection.alert_pipeline import process_alerts
 from app.detection.alerts_store import alert_store
 from app.detection.rules import Alert, Severity, evaluate_rules
+from app.ml.live import live_scorer
 from app.models import CyberAlert, EventType, SecurityEvent
 from app.privacy import device_fingerprint, hmac_hex, mask_ip, sanitize_metadata
+
+logger = logging.getLogger("cyber_analytics.events")
+
+
+def run_auto_response(db: Session, alert_row: CyberAlert) -> None:
+    """Hook for automatic response actions on a newly created alert (Phase 6)."""
+    try:
+        from app.response.engine import auto_respond
+    except ImportError:
+        return
+    try:
+        auto_respond(db, alert_row)
+    except Exception:  # responses are best effort; the alert is already stored
+        logger.exception("automatic response failed for alert %s", alert_row.id)
 
 
 _PLAYBOOK_TRIGGERS = {
@@ -91,10 +108,18 @@ def log_security_event(
 
     if run_detection:
         alerts = evaluate_rules(db, row)
+        try:
+            ml_alert = live_scorer.score(db, row)
+        except Exception:  # the ML layer must never break event ingestion
+            logger.exception("live anomaly scoring failed")
+            ml_alert = None
+        if ml_alert is not None:
+            alerts.append(ml_alert)
         if alerts:
             alert_store.add_many(alerts)
-            for a in alerts:
-                persist_alert(db, a)
+            new_rows = process_alerts(db, alerts)
+            for alert_row in new_rows:
+                run_auto_response(db, alert_row)
         setattr(row, "_triggered_alerts", alerts)
         if event_type_value in _PLAYBOOK_TRIGGERS:
             from app.correlation.playbooks import run_playbooks_safely

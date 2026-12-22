@@ -40,6 +40,17 @@ class Settings(BaseSettings):
     camera_scan_interval_seconds: int = 15
     camera_scanner_enabled: bool = True
 
+    # Alert grouping and escalation (Phase 5)
+    alert_dedup_window_seconds: int = 900  # repeats within 15 min update the open alert
+    escalation_window_seconds: int = 3600
+    escalation_min_rules: int = 3  # distinct rules on one IP/user/camera -> RULE_MULTI_STAGE
+
+    # Live Isolation Forest scoring (Phase 5)
+    ml_enabled: bool = True
+    ml_min_events: int = 200  # events with a user before the model is trained
+    ml_training_events: int = 1500
+    ml_refit_minutes: int = 30
+
     # Cyber-physical correlation
     correlation_window_seconds: int = 300  # cyber + physical signals this close are fused
     correlation_multiplier: float = 1.5

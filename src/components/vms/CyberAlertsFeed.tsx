@@ -250,6 +250,14 @@ export function CyberAlertsFeed({
                                 AI ML
                               </span>
                             )}
+                            {Number(alert.evidence?.["occurrences"]) > 1 && (
+                              <span
+                                className="rounded bg-warning/20 px-1.5 py-0.5 font-mono text-sm font-semibold text-warning"
+                                title={alert.evidence?.["last_seen"] ? `Last seen ${new Date(String(alert.evidence["last_seen"])).toLocaleString()}` : undefined}
+                              >
+                                ×{Number(alert.evidence?.["occurrences"])}
+                              </span>
+                            )}
                           </div>
                           <p className="text-foreground/90 leading-relaxed">{alert.explanation}</p>
 

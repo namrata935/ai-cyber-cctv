@@ -109,6 +109,8 @@ class SecurityEventMiddleware(BaseHTTPMiddleware):
             or path.startswith("/api/v1/signals")
             or path.startswith("/api/v1/collector")
             or path.startswith("/api/v1/network")
+            or path.startswith("/api/v1/ml")
+            or path.startswith("/api/v1/response")
             or (path.startswith("/api/v1/cameras") and not path.endswith("/heartbeat"))
             or path in ("/docs", "/openapi.json", "/redoc")
         ):

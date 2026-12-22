@@ -324,6 +324,12 @@ Noise, slow lighting changes and people walking past do not trigger it. Because 
 
 Limitations: stream URLs, including camera passwords, are stored in the backend database in plain text and only masked in API responses. Detection thresholds are fixed defaults in `TamperConfig` and may need tuning for very dark or very static scenes.
 
+## Smarter detection
+
+- **Grouped alerts:** a rule that keeps firing for the same IP, user or camera updates its open alert instead of adding rows, for `ALERT_DEDUP_WINDOW_SECONDS` (15 min) after the last repeat. The alert feed shows the count, for example **×7**. A resolved alert is never reused: the next attack opens a new one.
+- **Multi-stage escalation:** when one IP, user or camera has open alerts from 3 or more different rules within an hour (`ESCALATION_MIN_RULES`, `ESCALATION_WINDOW_SECONDS`), a critical `RULE_MULTI_STAGE` alert lists them. Example: an IDS scan, then brute force, then credential stuffing from one address.
+- **Live Isolation Forest:** once at least `ML_MIN_EVENTS` (200) events with a known user exist, the anomaly model trains in the background on the latest 1,500 and retrains every 30 minutes. Logins, video views and downloads, and permission denials are then scored against the user's own baseline (usual hours, devices, IPs and video rate). Unusual behaviour raises an `ML_ANOMALY` alert. `GET /api/v1/ml/status` shows whether it is trained; `POST /api/v1/ml/train` trains immediately. Set `ML_ENABLED=false` to turn it off.
+
 ## Network and device monitoring
 
 Three small collectors (standard-library Python, started with npm) feed network signals to the backend with the ingest key. Each can run on the machine nearest the cameras.
@@ -361,6 +367,4 @@ With `DEMO_MODE=false` the demo routes return 404, `POST /api/v1/security-events
 
 - This project is a prototype, not a production CCTV security system. Do not point these commands at a real VMS, camera, or account.
 - The demo admin key is present in frontend code. With `DEMO_MODE` on, demo routes are unauthenticated and localhost may set `X-Forwarded-For`; these are not production-safe settings (see the previous section).
-- Alert generation is not deduplicated, so repeated requests after a threshold may create multiple alert records.
 - Camera health is only real for cameras registered with a stream URL while `npm run camera:monitor` runs. The PowerShell camera-offline scenario still submits a synthetic event.
-- The ML evaluation is not connected to real-time event ingestion.
