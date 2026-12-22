@@ -64,6 +64,7 @@ import {
 import { CyberAlertsFeed } from "@/components/vms/CyberAlertsFeed";
 import { IdentityGraphVisualizer } from "@/components/vms/IdentityGraphVisualizer";
 import { CameraCyberHealthView } from "@/components/vms/CameraCyberHealth";
+import { ResponseActionsPanel } from "@/components/vms/ResponseActions";
 
 export const Route = createFileRoute("/cyber")({
   head: pageHead(
@@ -475,6 +476,10 @@ function Cyber() {
               onRefresh={loadData}
               onSelectEntity={handleSelectEntityInGraph}
             />
+          </Panel>
+
+          <Panel title="Response actions">
+            <ResponseActionsPanel refreshKey={alerts.length} />
           </Panel>
         </div>
       )}

@@ -24,6 +24,7 @@ import {
   updateAlertStatus,
 } from "@/lib/cyber-api";
 import { SeverityBadge } from "./ui";
+import { AlertResponseActions } from "./ResponseActions";
 
 interface CyberAlertsFeedProps {
   alerts: CyberAlert[];
@@ -284,6 +285,7 @@ export function CyberAlertsFeed({
                               </pre>
                             </div>
                           )}
+                          {isExpanded && <AlertResponseActions alertId={alert.id} onDone={onRefresh} />}
                         </div>
                       </td>
 

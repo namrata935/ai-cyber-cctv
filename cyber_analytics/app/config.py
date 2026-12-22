@@ -51,6 +51,22 @@ class Settings(BaseSettings):
     ml_training_events: int = 1500
     ml_refit_minutes: int = 30
 
+    # Response actions (Phase 6). Automatic block/lock are opt-in.
+    response_auto_enabled: bool = True
+    response_auto_notify_min_severity: str = "high"  # notify on high and critical alerts
+    response_auto_bookmark: bool = True  # bookmark footage for alerts on a camera
+    response_auto_block: bool = False  # block the source IP of brute force / IDS / multi-stage alerts
+    response_auto_lock: bool = False  # lock accounts flagged by ML / impossible access / mass export
+    response_block_minutes: int = 60
+    response_lock_minutes: int = 30
+    response_async: bool = True  # send notifications in a background thread
+    bookmark_seconds_before: int = 120
+    bookmark_seconds_after: int = 120
+    notify_webhook_url: str = ""  # Slack/Discord/Teams-style incoming webhook (JSON with "text")
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    vms_auth_url: str = "http://127.0.0.1:5005/api/auth"  # Flask auth server, for account lockout
+
     # Cyber-physical correlation
     correlation_window_seconds: int = 300  # cyber + physical signals this close are fused
     correlation_multiplier: float = 1.5

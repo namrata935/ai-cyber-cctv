@@ -193,3 +193,51 @@ class NetworkDevice(Base):
     approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     label: Mapped[str | None] = mapped_column(String(128), nullable=True)
     camera_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class ResponseAction(Base):
+    """Audit log of every response action, automatic or by an operator (Phase 6)."""
+
+    __tablename__ = "response_actions"
+    __table_args__ = (Index("ix_response_actions_ts", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    alert_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)  # notify | block_ip | unblock_ip | lock_user | bookmark
+    target: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)  # auto | manual
+    status: Mapped[str] = mapped_column(String(16), nullable=False)  # done | failed | skipped | pending
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actor: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
+
+
+class BlockedIP(Base):
+    """Source addresses refused at the VMS login (the auth server checks this list).
+
+    Stores the same keyed hash as security events, never the raw address."""
+
+    __tablename__ = "blocked_ips"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ip_hash: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    masked_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    alert_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class FootageBookmark(Base):
+    """Footage window marked for preservation around an incident on a camera."""
+
+    __tablename__ = "footage_bookmarks"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    camera_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    alert_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)

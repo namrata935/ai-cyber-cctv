@@ -8,7 +8,7 @@ from app.database import SessionLocal, engine
 from app.middleware import SecurityEventMiddleware
 from app.models import Base
 from app.camera_health import StaleCameraScanner
-from app.routers import alerts, cameras, correlation, events, graph, ml, network, vms_hooks
+from app.routers import alerts, cameras, correlation, events, graph, ml, network, response, vms_hooks
 from app.seed import seed_correlation_if_empty, seed_database_if_empty
 
 logger = logging.getLogger("cyber_analytics")
@@ -76,6 +76,7 @@ app.include_router(correlation.router)
 app.include_router(cameras.router)
 app.include_router(network.router)
 app.include_router(ml.router)
+app.include_router(response.router)
 app.include_router(vms_hooks.router)
 
 

@@ -330,6 +330,31 @@ Limitations: stream URLs, including camera passwords, are stored in the backend 
 - **Multi-stage escalation:** when one IP, user or camera has open alerts from 3 or more different rules within an hour (`ESCALATION_MIN_RULES`, `ESCALATION_WINDOW_SECONDS`), a critical `RULE_MULTI_STAGE` alert lists them. Example: an IDS scan, then brute force, then credential stuffing from one address.
 - **Live Isolation Forest:** once at least `ML_MIN_EVENTS` (200) events with a known user exist, the anomaly model trains in the background on the latest 1,500 and retrains every 30 minutes. Logins, video views and downloads, and permission denials are then scored against the user's own baseline (usual hours, devices, IPs and video rate). Unusual behaviour raises an `ML_ANOMALY` alert. `GET /api/v1/ml/status` shows whether it is trained; `POST /api/v1/ml/train` trains immediately. Set `ML_ENABLED=false` to turn it off.
 
+## Response actions
+
+Open an alert's evidence in the alert feed to see **Respond** buttons. Only the actions that apply to that alert appear:
+
+| Action | What it does |
+| --- | --- |
+| **Notify** | Posts the alert to `NOTIFY_WEBHOOK_URL` (Slack, Discord, Teams or any incoming webhook that accepts JSON with `text`) and/or Telegram (`TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`). Skipped, and logged as skipped, when no channel is set. |
+| **Block IP** | Adds the alert's source address to the blocklist for `RESPONSE_BLOCK_MINUTES` (60). The Flask auth server checks the list before every sign-in and answers 403 to blocked addresses. The list keeps the same keyed hash as events, never the raw IP. If the cyber backend is down, sign-ins are allowed. |
+| **Lock user** | Calls the auth server (`VMS_AUTH_URL`, default `http://127.0.0.1:5005/api/auth`) to lock the account for `RESPONSE_LOCK_MINUTES` (30) and end its sessions. Guessed usernames that do not exist are logged as failed. |
+| **Bookmark footage** | Marks the camera's footage from 2 minutes before to 2 minutes after the alert for preservation (`GET /api/v1/response/bookmarks`). |
+
+Every action is logged with who or what ran it; the **Response actions** panel under the alert feed shows the recent log and the blocked addresses, with **Unblock**.
+
+**Automatic responses** run for each *new* alert (a grouped repeat does not re-trigger them):
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `RESPONSE_AUTO_ENABLED` | `true` | Master switch. |
+| `RESPONSE_AUTO_NOTIFY_MIN_SEVERITY` | `high` | Notify for alerts at or above this severity. |
+| `RESPONSE_AUTO_BOOKMARK` | `true` | Bookmark footage for every alert on a camera. |
+| `RESPONSE_AUTO_BLOCK` | `false` | Block the source of brute-force, credential-stuffing, IDS and multi-stage alerts. |
+| `RESPONSE_AUTO_LOCK` | `false` | Lock accounts flagged by the ML model, impossible access or mass export. |
+
+Automatic block and lock are off by default because they act on real users; turn them on once the thresholds suit your site. The auth server and the backend must share the same `CYBER_INGEST_API_KEY`.
+
 ## Network and device monitoring
 
 Three small collectors (standard-library Python, started with npm) feed network signals to the backend with the ingest key. Each can run on the machine nearest the cameras.

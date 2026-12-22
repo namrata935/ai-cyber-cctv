@@ -1010,3 +1010,65 @@ export async function postPhysicalEvent(body: Record<string, unknown>): Promise<
 export function injectLocalAlert(alert: CyberAlert): void {
   mockAlertsStore = [alert, ...mockAlertsStore];
 }
+
+// ============================================================================
+// RESPONSE ACTIONS (live backend only)
+// ============================================================================
+
+export type ResponseActionName = "notify" | "block_ip" | "lock_user" | "bookmark";
+
+export interface ResponseActionRecord {
+  id: string;
+  created_at: string;
+  alert_id: string | null;
+  action: ResponseActionName | "unblock_ip";
+  target: string | null;
+  mode: "auto" | "manual";
+  status: "done" | "failed" | "skipped" | "pending";
+  detail: string | null;
+  actor: string;
+}
+
+export interface BlockedAddress {
+  id: string;
+  masked_ip: string | null;
+  reason: string;
+  created_at: string;
+  expires_at: string | null;
+  alert_id: string | null;
+}
+
+export interface ResponseConfig {
+  auto_enabled: boolean;
+  auto_notify_min_severity: string;
+  auto_bookmark: boolean;
+  auto_block: boolean;
+  auto_lock: boolean;
+  block_minutes: number;
+  lock_minutes: number;
+  notification_channels: string[];
+}
+
+async function sendJson<T>(path: string, method: "POST" | "DELETE"): Promise<T> {
+  const res = await fetchWithTimeout(`${BACKEND_BASE_URL}${path}`, {
+    method,
+    headers: { "X-Admin-Key": ADMIN_API_KEY, Accept: "application/json" },
+  }, 8000);
+  if (!res.ok) {
+    const detail = await res.json().then((b) => (typeof b?.detail === "string" ? b.detail : null)).catch(() => null);
+    throw new Error(detail ?? `${path} returned HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const fetchAlertResponse = (alertId: string) =>
+  getJson<{ available: ResponseActionName[]; history: ResponseActionRecord[] }>(
+    `/response/alerts/${encodeURIComponent(alertId)}/actions`,
+  );
+export const runResponseAction = (alertId: string, action: ResponseActionName) =>
+  sendJson<ResponseActionRecord>(`/response/alerts/${encodeURIComponent(alertId)}/${action}`, "POST");
+export const fetchResponseActions = (limit = 20) => getJson<ResponseActionRecord[]>(`/response/actions?limit=${limit}`);
+export const fetchBlocklist = () => getJson<BlockedAddress[]>(`/response/blocklist`);
+export const removeBlock = (blockId: string) =>
+  sendJson<ResponseActionRecord>(`/response/blocklist/${encodeURIComponent(blockId)}`, "DELETE");
+export const fetchResponseConfig = () => getJson<ResponseConfig>(`/response/config`);

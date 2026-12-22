@@ -540,6 +540,23 @@ def get_user_for_token(token: Optional[str], db_path: str = DB_FILE) -> Optional
         conn.close()
 
 
+def lock_user(username: str, minutes: int, db_path: str = DB_FILE) -> bool:
+    """Lock an account (security response) and end its sessions. False if no such user."""
+    init_db(db_path)
+    conn = get_db_connection(db_path)
+    try:
+        row = conn.execute("SELECT id FROM users WHERE username = ? OR email = ?", (username, username)).fetchone()
+        if row is None:
+            return False
+        until = time.time() + max(1, int(minutes)) * 60
+        conn.execute("UPDATE users SET locked_until = ? WHERE id = ?", (until, row["id"]))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
 def logout(token: Optional[str], db_path: str = DB_FILE) -> None:
     if not token:
         return

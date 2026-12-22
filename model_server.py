@@ -176,6 +176,35 @@ def report_security_event(event_type: str, *, success: bool, username_attempted:
     threading.Thread(target=_post, daemon=True).start()
 
 
+_BLOCK_CACHE: Dict[str, tuple] = {}
+_BLOCK_CACHE_SECONDS = 15
+
+
+def is_ip_blocked(ip: str) -> bool:
+    """Ask the cyber backend whether this address is on the response blocklist.
+    Cached briefly; fails open so an offline backend never locks everyone out."""
+    import json
+    import urllib.parse
+    import urllib.request
+
+    now = time.time()
+    cached = _BLOCK_CACHE.get(ip)
+    if cached and now - cached[1] < _BLOCK_CACHE_SECONDS:
+        return cached[0]
+    blocked = False
+    try:
+        req = urllib.request.Request(f"{CYBER_API_URL}/response/blocked?ip={urllib.parse.quote(ip)}",
+                                     headers={"X-Ingest-Key": CYBER_INGEST_KEY})
+        with urllib.request.urlopen(req, timeout=1.5) as res:
+            blocked = bool(json.loads(res.read()).get("blocked"))
+    except Exception as exc:  # cyber service offline: allow
+        logger.debug("blocklist check skipped: %s", exc)
+    _BLOCK_CACHE[ip] = (blocked, now)
+    if len(_BLOCK_CACHE) > 5000:
+        _BLOCK_CACHE.clear()
+    return blocked
+
+
 @app.route("/api/model/metrics", methods=["GET"])
 def model_metrics():
     """Returns validation metrics computed from ai_engine.training.evaluate."""
@@ -243,6 +272,11 @@ def auth_register():
 def auth_login():
     data = request.get_json(silent=True) or {}
     attempted = str(data.get("username", "") or "").strip()
+    if is_ip_blocked(_client_ip()):
+        report_security_event("LOGIN_FAILED", success=False, username_attempted=attempted,
+                              metadata={"reason": "blocked_ip"})
+        return jsonify({"status": "error",
+                        "message": "Sign-in from your network address is temporarily blocked by security policy."}), 403
     try:
         session = vms_db.login(attempted, data.get("password", ""))
         user = session["user"]
@@ -262,6 +296,25 @@ def auth_me():
     if not user:
         return jsonify({"status": "error", "message": "Not signed in."}), 401
     return jsonify({"status": "success", "user": user})
+
+
+@app.route("/api/auth/admin/lock", methods=["POST"])
+def auth_admin_lock():
+    """Security response: the cyber backend locks an account (shared ingest key)."""
+    import hmac as _hmac
+
+    key = request.headers.get("X-Ingest-Key", "")
+    if not key or not _hmac.compare_digest(key, CYBER_INGEST_KEY):
+        return jsonify({"status": "error", "message": "Forbidden"}), 403
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username", "") or "").strip()
+    minutes = int(data.get("minutes") or 30)
+    if not username:
+        return jsonify({"status": "error", "message": "username required"}), 400
+    if not vms_db.lock_user(username, minutes):
+        return jsonify({"status": "error", "message": "No such user"}), 404
+    logger.warning("Account %s locked for %s min by security response (%s)", username, minutes, data.get("reason"))
+    return jsonify({"status": "success", "username": username, "minutes": minutes})
 
 
 @app.route("/api/auth/logout", methods=["POST"])
