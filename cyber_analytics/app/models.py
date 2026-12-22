@@ -29,6 +29,9 @@ class EventType(str, enum.Enum):
     ROLE_CHANGE = "ROLE_CHANGE"
     BADGE_SWIPE = "BADGE_SWIPE"
     DEVICE_JOINED_VLAN = "DEVICE_JOINED_VLAN"
+    DEVICE_MAC_CHANGED = "DEVICE_MAC_CHANGED"  # an IP answered with a new MAC: possible ARP spoofing
+    NETWORK_ALERT = "NETWORK_ALERT"  # IDS alert (Suricata/Zeek) on the camera network
+    CAMERA_SYSLOG = "CAMERA_SYSLOG"  # notable camera log entry: reboot, config/firmware/user change
 
 
 class AlertSeverity(str, enum.Enum):
@@ -172,3 +175,21 @@ class UserAccessProfile(Base):
     )
     shift_start_hour: Mapped[int] = mapped_column(nullable=False, default=0)
     shift_end_hour: Mapped[int] = mapped_column(nullable=False, default=24)
+
+
+class NetworkDevice(Base):
+    """Devices seen on the monitored (camera) network, from the network watcher.
+
+    Raw IP/MAC are stored here on purpose: this is an infrastructure inventory,
+    not user activity, and operators need the real addresses to act on it.
+    """
+
+    __tablename__ = "network_devices"
+
+    mac: Mapped[str] = mapped_column(String(17), primary_key=True)
+    ip: Mapped[str] = mapped_column(String(45), nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    label: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    camera_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

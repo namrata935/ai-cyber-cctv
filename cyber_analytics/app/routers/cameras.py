@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.camera_health import apply_status, mask_stream_url, stream_security
+from app.network_inventory import stream_host
 from app.config import settings
 from app.correlation.common import norm_ts
 from app.database import get_db
@@ -154,7 +155,7 @@ def delete_camera(camera_id: str, db: Session = Depends(get_db)) -> dict[str, st
 def collector_cameras(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     """Cameras the monitor should watch, with their real (unmasked) stream URLs."""
     rows = db.scalars(select(CameraStream).where(CameraStream.enabled.is_(True), CameraStream.stream_url.is_not(None)))
-    return [{"camera_id": s.camera_id, "stream_url": s.stream_url} for s in rows]
+    return [{"camera_id": s.camera_id, "stream_url": s.stream_url, "host": stream_host(s.stream_url)} for s in rows]
 
 
 @router.post("/cameras/{camera_id}/status", dependencies=[Depends(require_collector_key)])

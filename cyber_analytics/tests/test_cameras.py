@@ -43,7 +43,7 @@ def test_password_is_masked_for_admins_but_given_to_collector(client: TestClient
 
     assert client.get("/api/v1/collector/cameras").status_code == 401
     listed = client.get("/api/v1/collector/cameras", headers=INGEST).json()
-    assert listed == [{"camera_id": "CAM-LAB-1", "stream_url": URL}]
+    assert listed == [{"camera_id": "CAM-LAB-1", "stream_url": URL, "host": "192.168.1.50"}]
 
 
 def test_camera_admin_endpoints_need_admin_key(client: TestClient):

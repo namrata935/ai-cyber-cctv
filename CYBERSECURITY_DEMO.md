@@ -324,6 +324,26 @@ Noise, slow lighting changes and people walking past do not trigger it. Because 
 
 Limitations: stream URLs, including camera passwords, are stored in the backend database in plain text and only masked in API responses. Detection thresholds are fixed defaults in `TamperConfig` and may need tuning for very dark or very static scenes.
 
+## Network and device monitoring
+
+Three small collectors (standard-library Python, started with npm) feed network signals to the backend with the ingest key. Each can run on the machine nearest the cameras.
+
+| Collector | Command | What it reports | Alert |
+| --- | --- | --- | --- |
+| Camera syslog | `npm run collector:syslog` | Point each camera's or NVR's *remote syslog server* at this PC, UDP port `SYSLOG_PORT` (default 5514). Failed and successful web/RTSP/ONVIF logins, reboots, config, firmware and user-account changes. | Failed logins feed the brute-force and credential-stuffing rules (with the attacker's IP from the log line); changes raise `RULE_CAMERA_CONFIG_CHANGE`. |
+| Suricata IDS | `npm run collector:suricata` with `EVE_FILE=/var/log/suricata/eve.json` | Suricata alerts on a mirror of the camera network (scans, RTSP/Telnet brute force, botnet traffic). Repeats within 60s are folded together. | `RULE_NETWORK_THREAT`, one level higher when the target is a registered camera. |
+| Network watcher | `npm run collector:network` with `NETWORK_CIDR=192.168.1.0/24` | Every 60s it reads the ARP table (after nudging each address with one empty UDP packet; no ping or port scan) and reports the IP/MAC pairs. The first report is the baseline. | New MAC: `RULE_ROGUE_DEVICE`. Known IP answering with a new MAC: critical `RULE_ARP_SPOOF`. |
+
+Cameras are matched to these signals through the host in their stream URL, so register cameras by IP address. Approve expected devices with `PATCH /api/v1/network/devices/{mac}` and `{"approved": true, "label": "..."}`; list them with `GET /api/v1/network/devices` (admin key).
+
+**Try it without a camera:** run `npm run collector:syslog`, then send a fake camera log line from PowerShell six times:
+
+```powershell
+$u = New-Object System.Net.Sockets.UdpClient
+$b = [Text.Encoding]::ASCII.GetBytes("<134>IPC: Login failed, user: admin, from 198.51.100.23")
+1..6 | % { [void]$u.Send($b, $b.Length, "127.0.0.1", 5514) }
+```
+
 ## Demo mode and real deployments
 
 The backend reads these settings from environment variables (or `cyber_analytics/.env`):

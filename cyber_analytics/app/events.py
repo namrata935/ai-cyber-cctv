@@ -16,6 +16,7 @@ _PLAYBOOK_TRIGGERS = {
     EventType.CAMERA_OFFLINE.value,
     EventType.CAMERA_TAMPER.value,
     EventType.DEVICE_JOINED_VLAN.value,
+    EventType.DEVICE_MAC_CHANGED.value,
     EventType.BADGE_SWIPE.value,
     EventType.LOGIN_SUCCESS.value,
     EventType.LOGIN_FAILED.value,

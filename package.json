@@ -14,7 +14,10 @@
     "test:watch": "vitest",
     "model:serve": "node scripts/serve-model.mjs",
     "ai:serve": "node scripts/serve-model.mjs",
-    "camera:monitor": "node scripts/run-python.mjs collectors/camera_monitor.py"
+    "camera:monitor": "node scripts/run-python.mjs collectors/camera_monitor.py",
+    "collector:syslog": "node scripts/run-python.mjs collectors/syslog_receiver.py",
+    "collector:suricata": "node scripts/run-python.mjs collectors/suricata_eve.py",
+    "collector:network": "node scripts/run-python.mjs collectors/network_watch.py"
   },
   "overrides": {
     "rolldown": "1.2.1"

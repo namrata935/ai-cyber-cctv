@@ -118,6 +118,7 @@ def check_brute_force(
                 "threshold": thresh,
                 "window_seconds": win_sec,
                 "username_attempted": event.username_attempted,
+                "camera_id": event.camera_id,  # set when the login was against a camera (syslog)
             },
             reason=(
                 f"Brute force detected: {ip_failed_count} failed logins from IP "
@@ -150,6 +151,7 @@ def check_brute_force(
                     "threshold": thresh,
                     "window_seconds": win_sec,
                     "last_ip": event.ip_address,
+                    "camera_id": event.camera_id,
                 },
                 reason=(
                     f"Brute force detected: {user_failed_count} failed logins targeting account "
@@ -476,8 +478,14 @@ def check_camera_tampering(
             created_at=ts,
         )
 
-    # 2. Heartbeat missing check for a specific camera
-    target_cam = camera_id or (event.camera_id if event else None)
+    # 2. Heartbeat missing check for a specific camera. Only for explicit scans
+    # (camera_id given): heartbeats are recorded when a monitored camera's status
+    # changes, so an unrelated event about a healthy camera (syslog, IDS) must not
+    # be read as "heartbeat missing". Live cameras are covered by
+    # app.camera_health.scan_stale_cameras.
+    if camera_id is None:
+        return None
+    target_cam = camera_id
     if not target_cam:
         return None
 
@@ -561,6 +569,76 @@ def check_all_cameras_heartbeat(
     return alerts
 
 
+_IDS_SEVERITY = {1: Severity.HIGH, 2: Severity.MEDIUM, 3: Severity.LOW}
+_SYSLOG_SEVERITY = {
+    "firmware_change": Severity.HIGH,
+    "user_change": Severity.HIGH,
+    "config_change": Severity.MEDIUM,
+    "reboot": Severity.MEDIUM,
+}
+
+
+def check_network_signals(db: Session, event: SecurityEvent, *, cfg: Settings | None = None) -> Alert | None:
+    """Rules 7-10: network and device signals reported by the Phase 4 collectors.
+
+    7. NETWORK_ALERT       IDS alert on the camera network (severity from the IDS)
+    8. DEVICE_JOINED_VLAN  unknown device appeared on the camera network
+    9. DEVICE_MAC_CHANGED  an IP now answers with a different MAC (ARP spoofing / device swap)
+    10. CAMERA_SYSLOG      camera reported a reboot or a config, firmware or user change
+    """
+    meta = event.event_metadata or {}
+    ts = _norm_ts(event.timestamp)
+    et = event.event_type
+
+    if et == EventType.NETWORK_ALERT.value:
+        sev = _IDS_SEVERITY.get(int(meta.get("ids_severity") or 2), Severity.MEDIUM)
+        if event.camera_id and sev != Severity.LOW:
+            sev = Severity.HIGH if sev == Severity.MEDIUM else Severity.CRITICAL  # traffic aimed at a camera
+        target = f" against camera '{event.camera_id}'" if event.camera_id else ""
+        return Alert(
+            rule_id="RULE_NETWORK_THREAT", severity=sev, entity_type="ip", entity_id=event.ip_address,
+            evidence={"ip_address": event.ip_address, "masked_ip": meta.get("masked_ip"), "camera_id": event.camera_id,
+                      "signature": meta.get("signature"), "category": meta.get("category"),
+                      "dest_port": meta.get("dest_port"), "proto": meta.get("proto")},
+            reason=f"IDS alert{target}: {meta.get('signature') or 'suspicious traffic'}"
+            + (f" ({meta['category']})." if meta.get("category") else "."),
+            confidence=0.9, created_at=ts,
+        )
+    if et == EventType.DEVICE_JOINED_VLAN.value and meta.get("source") == "network-watch":
+        return Alert(
+            rule_id="RULE_ROGUE_DEVICE", severity=Severity.HIGH, entity_type="device",
+            entity_id=str(meta.get("mac") or "unknown"),
+            evidence={"mac": meta.get("mac"), "ip": meta.get("device_ip"), "vendor_oui": meta.get("vendor_oui"),
+                      "network": meta.get("network"), "camera_id": event.camera_id},
+            reason=f"Unknown device {meta.get('mac')} appeared on the camera network at {meta.get('device_ip')}. "
+            "Approve it in the device inventory if it is expected.",
+            confidence=0.8, created_at=ts,
+        )
+    if et == EventType.DEVICE_MAC_CHANGED.value:
+        cam = f" (camera '{event.camera_id}')" if event.camera_id else ""
+        return Alert(
+            rule_id="RULE_ARP_SPOOF", severity=Severity.CRITICAL, entity_type="device",
+            entity_id=str(meta.get("device_ip") or "unknown"),
+            evidence={"ip": meta.get("device_ip"), "old_mac": meta.get("old_mac"), "new_mac": meta.get("new_mac"),
+                      "camera_id": event.camera_id},
+            reason=f"IP {meta.get('device_ip')}{cam} changed MAC from {meta.get('old_mac')} to {meta.get('new_mac')}: "
+            "possible ARP spoofing or a swapped device.",
+            confidence=0.85, created_at=ts,
+        )
+    if et == EventType.CAMERA_SYSLOG.value and meta.get("kind") in _SYSLOG_SEVERITY:
+        kind = str(meta["kind"])
+        return Alert(
+            rule_id="RULE_CAMERA_CONFIG_CHANGE", severity=_SYSLOG_SEVERITY[kind], entity_type="camera",
+            entity_id=event.camera_id or str(meta.get("device_ip") or "unknown"),
+            evidence={"camera_id": event.camera_id, "kind": kind, "message": meta.get("message"),
+                      "device_ip": meta.get("device_ip")},
+            reason=f"Camera {event.camera_id or meta.get('device_ip')} reported a {kind.replace('_', ' ')}: "
+            f"{str(meta.get('message') or '')[:160]}",
+            confidence=0.75, created_at=ts,
+        )
+    return None
+
+
 def evaluate_rules(
     db: Session,
     event: SecurityEvent,
@@ -592,6 +670,10 @@ def evaluate_rules(
 
     # Rule 6: Camera Tampering (event-based check)
     if alert := check_camera_tampering(db, event=event, cfg=cfg):
+        alerts.append(alert)
+
+    # Rules 7-10: network and device signals
+    if alert := check_network_signals(db, event, cfg=cfg):
         alerts.append(alert)
 
     return alerts
