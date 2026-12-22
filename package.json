@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "model:serve": "node scripts/serve-model.mjs",
-    "ai:serve": "node scripts/serve-model.mjs"
+    "ai:serve": "node scripts/serve-model.mjs",
+    "camera:monitor": "node scripts/run-python.mjs collectors/camera_monitor.py"
   },
   "overrides": {
     "rolldown": "1.2.1"

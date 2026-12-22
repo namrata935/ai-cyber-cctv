@@ -14,6 +14,7 @@ from app.privacy import device_fingerprint, hmac_hex, mask_ip, sanitize_metadata
 
 _PLAYBOOK_TRIGGERS = {
     EventType.CAMERA_OFFLINE.value,
+    EventType.CAMERA_TAMPER.value,
     EventType.DEVICE_JOINED_VLAN.value,
     EventType.BADGE_SWIPE.value,
     EventType.LOGIN_SUCCESS.value,

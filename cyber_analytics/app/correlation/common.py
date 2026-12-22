@@ -19,6 +19,7 @@ NOTABLE_EVENT_TYPES = {
     EventType.BADGE_SWIPE.value,
     EventType.DEVICE_JOINED_VLAN.value,
     EventType.CAMERA_OFFLINE.value,
+    EventType.CAMERA_TAMPER.value,
     EventType.VIDEO_DOWNLOAD.value,
     EventType.VIDEO_DELETE.value,
     EventType.ROLE_CHANGE.value,

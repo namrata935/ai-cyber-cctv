@@ -46,10 +46,10 @@ The Isolation Forest detector is a separate ML component. The evaluation script 
 - **Real app logins:** signing in, failing to sign in and signing out on the app's own login page are real events. The Flask auth server (`model_server.py`) sends them to the backend with the browser's IP, so typing a wrong password 6 times within a minute raises a real `RULE_BRUTE_FORCE` alert. Try it from a phone on the same Wi-Fi using the Network URL Vite prints to see a different source IP.
 - **Demo login and video endpoints (`/api/v1/auth/login`, `/api/v1/videos/...`):** demo hooks, not the authentication or video service of a real VMS. They exist only while `DEMO_MODE` is on.
 - **Camera-offline scenario:** submits an offline event; it does not disconnect a camera.
-- **Heartbeat timeout:** the rule function exists, but there is no scheduled scanner in the current app that periodically detects stopped heartbeats. The heartbeat route only demonstrates recording a heartbeat event.
+- **Camera health and tampering (real):** the camera monitor (`npm run camera:monitor`) watches every camera registered with a stream URL and reports online, offline or tampered. A backend scanner marks a camera offline when the monitor stops reporting on it. See "Real camera monitoring" below. The demo heartbeat route only records a heartbeat event.
 - **Identity graph:** built by the backend from stored events. If the graph API is unavailable, the frontend can fall back to mock graph data.
 - **Recent platform events feed:** fetched from the backend security-events API. It refreshes with Sync and the page's 15-second refresh. It displays an empty/error state instead of invented ticker lines when the API has no data or is unavailable.
-- **Camera Cyber Health panel:** still uses hardcoded mock camera records; it does not read camera state from the backend or a physical camera.
+- **Camera Cyber Health panel:** reads the camera registry and live status from the backend. It shows hardcoded mock cameras only when the backend is offline. Cameras without a stream URL (such as the seeded examples) show as *not monitored*.
 - **Charts and seeded records:** some charts use generated/static demo data. On an empty database the backend seeds example records. The page may also fall back to local mock alerts if its backend requests fail. A green backend health indicator confirms the health endpoint responded; it does not guarantee every panel is using live backend data.
 
 The backend stores IPs as keyed pseudonymous values for privacy. The displayed IP identifier may therefore be a masked value or a hash rather than the original address.
@@ -291,6 +291,39 @@ This runs an offline evaluation against generated histories and attacks, then pr
 
 > “The rule-based monitor records activity such as failed logins, denied access, video views, and camera events. It checks recent event patterns against rules. When a pattern crosses a threshold, it stores an alert for an operator to review. The identity graph adds context by showing relationships among users, devices, network identifiers, and cameras. In this classroom demo, I generate controlled example events against local demo endpoints; the backend processing is real, but the activity is simulated. The Isolation Forest evaluation is a separate offline demonstration.”
 
+## Real camera monitoring
+
+Three pieces work together:
+
+1. **Register a camera.** In `/cyber` open **Camera Cyber Health** and click **Add camera**. Give an ID, a name, a zone and a stream URL:
+   - an IP camera: `rtsp://user:password@192.168.1.50:554/stream1`
+   - a phone running an IP-camera app on the same Wi-Fi: `http://192.168.1.20:8080/video`
+   - this computer's webcam: `0` (the browser's live webcam view cannot use it at the same time)
+   - a video file path, which is played at real speed and looped
+2. **Start the monitor** in its own terminal: `npm run camera:monitor`. It uses `.venv-model` and reads `CYBER_API_URL` and `CYBER_INGEST_API_KEY` (defaults: `http://127.0.0.1:8001/api/v1`, `dev-ingest-key`). New cameras are picked up within about 20 seconds.
+3. **Watch the panel and alerts.** The backend records an event only when a camera's status changes:
+
+| Status change | Event | Alert |
+| --- | --- | --- |
+| stream comes up or recovers | `CAMERA_HEARTBEAT` | none |
+| stream cannot be opened, or no frames for 10s | `CAMERA_OFFLINE` | critical `RULE_CAMERA_TAMPERING` |
+| monitor silent for `CAMERA_OFFLINE_TIMEOUT_SECONDS` (60s) | `CAMERA_OFFLINE` (scanner) | critical `RULE_CAMERA_TAMPERING` |
+| picture tampered (below) | `CAMERA_TAMPER` + a physical `camera_tamper` event | critical `RULE_CAMERA_TAMPERING` |
+
+The tamper detector (`collectors/tamper.py`) learns the normal view during the first few seconds and then flags, after the condition has lasted 3 seconds:
+
+- **blackout:** lens covered or picture black
+- **whiteout:** blinded by a torch or flood light
+- **defocused:** sharpness drops below a quarter of normal (smeared or refocused lens)
+- **scene_changed:** the view no longer matches the normal scene (camera pushed or rotated)
+- **frozen:** identical frames for 30 seconds (stuck or replayed feed)
+
+Noise, slow lighting changes and people walking past do not trigger it. Because tamper events are also stored as physical events, a tamper shortly after failed logins appears as one **cross-domain story** in the Cyber-Physical Correlation timeline.
+
+**Try it with a phone:** install an IP-camera app, add its URL as a camera, start the monitor, wait until the camera is *healthy*, then cover the lens with your hand for 5 seconds. Uncover it, then close the app to see it go offline.
+
+Limitations: stream URLs, including camera passwords, are stored in the backend database in plain text and only masked in API responses. Detection thresholds are fixed defaults in `TamperConfig` and may need tuning for very dark or very static scenes.
+
 ## Demo mode and real deployments
 
 The backend reads these settings from environment variables (or `cyber_analytics/.env`):
@@ -309,5 +342,5 @@ With `DEMO_MODE=false` the demo routes return 404, `POST /api/v1/security-events
 - This project is a prototype, not a production CCTV security system. Do not point these commands at a real VMS, camera, or account.
 - The demo admin key is present in frontend code. With `DEMO_MODE` on, demo routes are unauthenticated and localhost may set `X-Forwarded-For`; these are not production-safe settings (see the previous section).
 - Alert generation is not deduplicated, so repeated requests after a threshold may create multiple alert records.
-- Camera health is mock data, offline events are submitted examples, and automatic heartbeat-timeout monitoring is not scheduled.
+- Camera health is only real for cameras registered with a stream URL while `npm run camera:monitor` runs. The PowerShell camera-offline scenario still submits a synthetic event.
 - The ML evaluation is not connected to real-time event ingestion.

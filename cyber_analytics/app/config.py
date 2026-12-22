@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     rule_privilege_abuse_threshold: int = 3
     rule_camera_heartbeat_timeout_seconds: int = 180  # 3 minutes
 
+    # Camera monitoring: a camera is marked offline when the monitor has not
+    # reported on it for this long (the monitor itself reports every ~15s).
+    camera_offline_timeout_seconds: int = 60
+    camera_scan_interval_seconds: int = 15
+    camera_scanner_enabled: bool = True
+
     # Cyber-physical correlation
     correlation_window_seconds: int = 300  # cyber + physical signals this close are fused
     correlation_multiplier: float = 1.5

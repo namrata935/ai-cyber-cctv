@@ -4,7 +4,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, Index, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, Index, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON, Uuid
@@ -25,6 +25,7 @@ class EventType(str, enum.Enum):
     PERMISSION_DENIED = "PERMISSION_DENIED"
     CAMERA_HEARTBEAT = "CAMERA_HEARTBEAT"
     CAMERA_OFFLINE = "CAMERA_OFFLINE"
+    CAMERA_TAMPER = "CAMERA_TAMPER"  # video blacked out, blurred, moved or frozen
     ROLE_CHANGE = "ROLE_CHANGE"
     BADGE_SWIPE = "BADGE_SWIPE"
     DEVICE_JOINED_VLAN = "DEVICE_JOINED_VLAN"
@@ -133,6 +134,30 @@ class CameraRegistry(Base):
     zone: Mapped[str] = mapped_column(String(64), nullable=False)
     vlan: Mapped[str] = mapped_column(String(32), nullable=False)
     restricted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class CameraStream(Base):
+    """Live monitoring state for a registered camera, kept up to date by the camera monitor.
+
+    Separate from CameraRegistry so existing databases gain it with create_all.
+    The stream URL may contain camera credentials: it is only returned, unmasked,
+    to collectors holding the ingest key.
+    """
+
+    __tablename__ = "camera_streams"
+
+    camera_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stream_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # unknown (never reported) | online | offline | tampered
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
+    status_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_report_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fps: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class UserAccessProfile(Base):

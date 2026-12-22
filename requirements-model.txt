@@ -9,3 +9,5 @@ ultralytics
 tensorflow
 mediapipe
 albumentations
+# for collectors/tests and other Python tests
+pytest

@@ -57,6 +57,8 @@ import {
   fetchAlertSummary,
   fetchIdentityGraph,
   fetchCameraCyberHealth,
+  saveCamera,
+  deleteCamera,
   fetchPlatformSecurityEvents,
 } from "@/lib/cyber-api";
 import { CyberAlertsFeed } from "@/components/vms/CyberAlertsFeed";
@@ -276,7 +278,7 @@ function Cyber() {
         />
         <KpiCard
           label="Cameras Monitored"
-          value={cameraHealth.length || 8}
+          value={cameraHealth.length}
           icon={Cctv}
           tone="primary"
           hint={`${cameraHealth.filter((c) => c.status === "healthy").length} healthy heartbeats`}
@@ -509,7 +511,7 @@ function Cyber() {
             title="Camera Cyber Health & Heartbeat Monitor"
             action={
               <span className="font-mono text-sm text-muted-foreground">
-                3-min timeout detection
+                {backendStatus.online ? "Live registry · camera monitor" : "Offline demo data"}
               </span>
             }
           >
@@ -517,6 +519,22 @@ function Cyber() {
               cameras={cameraHealth}
               isLoading={isLoading}
               onSelectCameraAlerts={handleSelectCameraAlerts}
+              onSaveCamera={
+                backendStatus.online
+                  ? async (cam) => {
+                      await saveCamera(cam);
+                      setCameraHealth(await fetchCameraCyberHealth());
+                    }
+                  : undefined
+              }
+              onDeleteCamera={
+                backendStatus.online
+                  ? async (id) => {
+                      await deleteCamera(id);
+                      setCameraHealth(await fetchCameraCyberHealth());
+                    }
+                  : undefined
+              }
               onSelectCameraInGraph={(camId) => {
                 setActiveTab("graph");
               }}

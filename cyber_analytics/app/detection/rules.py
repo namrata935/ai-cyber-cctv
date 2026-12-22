@@ -452,6 +452,30 @@ def check_camera_tampering(
                 created_at=ts,
             )
 
+    # 1b. Video tampering reported by the camera monitor (blackout, blur, moved, frozen)
+    if event is not None and event.event_type == EventType.CAMERA_TAMPER.value:
+        cam = event.camera_id or camera_id or "unknown_camera"
+        ts = _norm_ts(event.timestamp)
+        meta = event.event_metadata or {}
+        kind = str(meta.get("tamper_type") or "video tampering").replace("_", " ")
+        return Alert(
+            rule_id="RULE_CAMERA_TAMPERING",
+            severity=Severity.CRITICAL,
+            entity_type="camera",
+            entity_id=cam,
+            evidence={
+                "camera_id": cam,
+                "trigger": "VIDEO_TAMPER",
+                "tamper_type": meta.get("tamper_type"),
+                "score": meta.get("score"),
+                "detail": meta.get("reason"),
+                "timestamp": ts.isoformat(),
+            },
+            reason=f"Camera tampering detected: {kind} on camera '{cam}'"
+            + (f" ({meta['reason']})." if meta.get("reason") else "."),
+            created_at=ts,
+        )
+
     # 2. Heartbeat missing check for a specific camera
     target_cam = camera_id or (event.camera_id if event else None)
     if not target_cam:

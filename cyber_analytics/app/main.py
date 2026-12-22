@@ -7,7 +7,8 @@ from app.config import insecure_default_secrets, settings
 from app.database import SessionLocal, engine
 from app.middleware import SecurityEventMiddleware
 from app.models import Base
-from app.routers import alerts, correlation, events, graph, vms_hooks
+from app.camera_health import StaleCameraScanner
+from app.routers import alerts, cameras, correlation, events, graph, vms_hooks
 from app.seed import seed_correlation_if_empty, seed_database_if_empty
 
 logger = logging.getLogger("cyber_analytics")
@@ -37,7 +38,15 @@ async def lifespan(app: FastAPI):
             seed_correlation_if_empty(db)
         finally:
             db.close()
-    yield
+    scanner = None
+    if settings.camera_scanner_enabled:
+        scanner = StaleCameraScanner(settings.camera_scan_interval_seconds)
+        scanner.start()
+    try:
+        yield
+    finally:
+        if scanner:
+            scanner.stop()
 
 
 app = FastAPI(
@@ -64,6 +73,7 @@ app.include_router(events.router)
 app.include_router(alerts.router)
 app.include_router(graph.router)
 app.include_router(correlation.router)
+app.include_router(cameras.router)
 app.include_router(vms_hooks.router)
 
 

@@ -68,12 +68,46 @@ export interface CameraCyberHealth {
   camera_id: string;
   name: string;
   location: string;
-  status: "healthy" | "warning" | "tampered" | "offline";
-  last_heartbeat: string;
-  heartbeat_age_seconds: number;
+  status: "healthy" | "warning" | "tampered" | "offline" | "unmonitored";
+  /** When the camera last delivered frames; null if never. */
+  last_heartbeat: string | null;
+  heartbeat_age_seconds: number | null;
   unauthorized_attempts: number;
   active_alerts: number;
   stream_secure: boolean;
+  /** Set for cameras read from the backend registry (not the offline mock). */
+  is_live?: boolean;
+  status_reason?: string | null;
+  stream_url_masked?: string | null;
+  stream_scheme?: string | null;
+  stream_credentials?: boolean;
+  resolution?: string | null;
+}
+
+/** Camera as returned by GET /api/v1/cameras. */
+interface BackendCamera {
+  camera_id: string;
+  name: string;
+  zone: string;
+  monitored: boolean;
+  stream_url_masked: string | null;
+  stream_scheme: string | null;
+  stream_encrypted: boolean;
+  stream_credentials: boolean;
+  status: "unknown" | "online" | "offline" | "tampered" | "unmonitored";
+  status_reason: string | null;
+  last_seen_at: string | null;
+  seconds_since_seen: number | null;
+  resolution: string | null;
+  open_alerts: number;
+  unauthorized_attempts_24h: number;
+}
+
+export interface CameraInput {
+  camera_id: string;
+  name: string;
+  zone: string;
+  stream_url: string;
 }
 
 export interface BackendStatus {
@@ -725,8 +759,63 @@ export async function fetchIdentityGraph(params?: {
   return { graph: MOCK_GRAPH, isBackendLive: false };
 }
 
-/** Fetch camera cyber health and status telemetry */
+function toCameraHealth(c: BackendCamera): CameraCyberHealth {
+  let status: CameraCyberHealth["status"];
+  if (!c.monitored || c.status === "unknown" || c.status === "unmonitored") status = "unmonitored";
+  else if (c.status === "online") status = c.open_alerts > 0 ? "warning" : "healthy";
+  else status = c.status;
+  const reason =
+    c.status_reason ??
+    (!c.monitored ? "No stream URL configured" : c.status === "unknown" ? "Waiting for the camera monitor" : null);
+  return {
+    camera_id: c.camera_id,
+    name: c.name,
+    location: c.zone,
+    status,
+    last_heartbeat: c.last_seen_at,
+    heartbeat_age_seconds: c.seconds_since_seen,
+    unauthorized_attempts: c.unauthorized_attempts_24h,
+    active_alerts: c.open_alerts,
+    stream_secure: c.stream_encrypted,
+    is_live: true,
+    status_reason: reason,
+    stream_url_masked: c.stream_url_masked,
+    stream_scheme: c.stream_scheme,
+    stream_credentials: c.stream_credentials,
+    resolution: c.resolution,
+  };
+}
+
+/** Register or update a camera (and its stream URL) in the backend. */
+export async function saveCamera(input: CameraInput): Promise<void> {
+  const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/cameras/${encodeURIComponent(input.camera_id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Admin-Key": ADMIN_API_KEY },
+    body: JSON.stringify({ name: input.name, zone: input.zone || "Unassigned", stream_url: input.stream_url || null }),
+  });
+  if (!res.ok) {
+    const detail = await res.json().then((b) => (typeof b?.detail === "string" ? b.detail : null)).catch(() => null);
+    throw new Error(detail ?? `Saving camera failed (HTTP ${res.status})`);
+  }
+}
+
+/** Remove a camera from the backend registry. */
+export async function deleteCamera(cameraId: string): Promise<void> {
+  const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/cameras/${encodeURIComponent(cameraId)}`, {
+    method: "DELETE",
+    headers: { "X-Admin-Key": ADMIN_API_KEY },
+  });
+  if (!res.ok) throw new Error(`Deleting camera failed (HTTP ${res.status})`);
+}
+
+/** Fetch camera cyber health: the live registry from the backend, or mock data when it is offline. */
 export async function fetchCameraCyberHealth(liveAlerts?: CyberAlert[]): Promise<CameraCyberHealth[]> {
+  try {
+    const res = await fetchWithTimeout(`${BACKEND_BASE_URL}/cameras`, { headers: { "X-Admin-Key": ADMIN_API_KEY } }, 4000);
+    if (res.ok) return ((await res.json()) as BackendCamera[]).map(toCameraHealth);
+  } catch {
+    // Backend unreachable: fall through to the offline mock below.
+  }
   const alertsPool = liveAlerts && liveAlerts.length > 0 ? liveAlerts : mockAlertsStore;
 
   return MOCK_CAMERA_HEALTH.map((cam) => {
