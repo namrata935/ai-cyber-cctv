@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 // Runs a Python script from the repo root with the project's model environment
 // (.venv-model, Python 3.12 with the packages from requirements-model.txt).
-// The newest system Python often has no TensorFlow/MediaPipe wheels yet, so fall
+// The newest system Python often has no PyTorch wheels yet, so fall
 // back to it only when the venv is missing.
 //   node scripts/run-python.mjs <script.py> [args...]
 export function runPython(script, scriptArgs = []) {
@@ -27,7 +27,6 @@ export function runPython(script, scriptArgs = []) {
     cwd: root,
     env: {
       ...process.env,
-      KERAS_HOME: process.env.KERAS_HOME ?? join(tmpdir(), ".keras"),
       YOLO_CONFIG_DIR: process.env.YOLO_CONFIG_DIR ?? join(tmpdir(), ".ultralytics"),
       MPLCONFIGDIR: process.env.MPLCONFIGDIR ?? tmpdir(),
     },

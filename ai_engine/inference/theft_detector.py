@@ -10,8 +10,7 @@ logger = logging.getLogger(__name__)
 class SmartTheftDetector:
     """
     CCTV Theft and Abandoned Valuables detector.
-    Monitors valuables (backpack, handbag, suitcase, laptop, cell phone) and detects
-    suspicious non-owner interactions or unauthorized object removal.
+    Reports a stationary valuable (backpack, handbag, suitcase, laptop, cell phone) that disappears.
     """
 
     def __init__(self, camera_id: str = "camera_1"):
@@ -20,7 +19,6 @@ class SmartTheftDetector:
         self.object_positions = {}
         self.object_stationary_frames = defaultdict(int)
         self.object_missing_frames = defaultdict(int)
-        self.theft_candidates = defaultdict(lambda: {"frames": 0, "score": 0.0, "last_frame": 0})
 
         self.VALUABLE_OBJECTS = [
             "backpack", "handbag", "suitcase",
@@ -79,32 +77,6 @@ class SmartTheftDetector:
                     logger.warning(f"🚨 Theft incident detected: {obj_id} on {self.camera_id}")
                     self._clear_object(obj_id)
 
-        # Suspicious proximity check
-        for val in valuables:
-            obj_id = self._get_object_id(val)
-            for person in persons:
-                dist = self._calculate_distance(person["bbox"], val["bbox"])
-                if dist < 80:
-                    is_owner = self.object_owners.get(obj_id) == self._get_person_id(person)
-                    if not is_owner:
-                        key = f"{obj_id}_{self._get_person_id(person)}"
-                        self.theft_candidates[key]["frames"] += 1
-                        self.theft_candidates[key]["last_frame"] = frame_number
-
-                        if self.theft_candidates[key]["frames"] >= 3:
-                            incidents.append({
-                                "type": "suspicious_proximity",
-                                "severity": "medium",
-                                "severityScore": 64,
-                                "confidence": 0.78,
-                                "description": f"Unrecognized individual loitering within arm's reach of unattended {val.get('class_name')}.",
-                                "camera_id": self.camera_id,
-                                "timestamp": current_time,
-                                "object_id": obj_id,
-                                "bbox": [float(v) for v in val["bbox"]],
-                            })
-                            del self.theft_candidates[key]
-
         return incidents
 
     def _update_ownership(self, obj_id: str, val: Dict, persons: List[Dict]):
@@ -150,5 +122,4 @@ class SmartTheftDetector:
         self.object_positions.clear()
         self.object_stationary_frames.clear()
         self.object_missing_frames.clear()
-        self.theft_candidates.clear()
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { checkModelServer, runModelPrediction, analyzeLiveFrame } from "@/lib/threat-model";
+import { AnalysisError, analyzeVideoFile, checkModelServer, runModelPrediction, analyzeLiveFrame } from "@/lib/threat-model";
 
 describe("Threat Model Integration", () => {
   beforeEach(() => {
@@ -22,8 +22,8 @@ describe("Threat Model Integration", () => {
         ready: true,
         models: {
           yolo: { name: "YOLOv8n", ready: true },
-          pose: { name: "MediaPipe Pose", ready: true },
-          kerasLstm: { name: "cctvmodel.keras", ready: true },
+          pose: { name: "YOLOv8n-pose", ready: true },
+          violence: { name: "MViT-v2-S video transformer", ready: true },
         },
       }),
     } as Response);
@@ -50,7 +50,7 @@ describe("Threat Model Integration", () => {
         processingTimeMs: 310,
         framesProcessed: 15,
         sampledFrames: 15,
-        model: "cctvmodel.keras + YOLOv8 + MediaPipe",
+        model: "MViT-v2-S + YOLOv8n-pose",
         incidents: [
           {
             type: "fall_detected",
@@ -117,7 +117,7 @@ describe("Threat Model Integration", () => {
         processingTimeMs: 180,
         framesProcessed: 15,
         sampledFrames: 15,
-        model: "cctvmodel.keras + YOLOv8 + MediaPipe",
+        model: "MViT-v2-S + YOLOv8n-pose",
         incidents: [],
         incidentsCount: 0,
         objects: [
@@ -137,5 +137,28 @@ describe("Threat Model Integration", () => {
     expect(res.incidentsCount).toBe(0);
     expect(res.threatType).toBe("Normal Activity / Peaceful Pedestrians");
     expect(res.confidence).toBe(0.95);
+  });
+
+  it("reports an engine error instead of a verdict", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      json: async () => ({ status: "error", message: "The violence model is not loaded." }),
+    } as Response);
+    await expect(runModelPrediction(["x"])).rejects.toThrow(AnalysisError);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects when no engine is reachable", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new TypeError("Network down"));
+    await expect(runModelPrediction(["x"])).rejects.toThrow("offline");
+  });
+
+  it("uploads a recording as form data", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ isThreat: false, timeline: [] }) } as Response);
+    global.fetch = fetchMock;
+    await analyzeVideoFile(new File(["x"], "clip.mp4"), 0.6);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toContain("/analyze-video");
+    expect((init.body as FormData).get("threshold")).toBe("0.6");
   });
 });
