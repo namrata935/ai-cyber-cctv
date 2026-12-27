@@ -1,0 +1,47 @@
+{
+  "violence": {
+    "rwf2000_test_5s_clips": {
+      "accuracy": 0.9225,
+      "precision": 0.9246231155778895,
+      "recall": 0.92,
+      "f1_score": 0.9223057644110277,
+      "auc_roc": 0.972275,
+      "normal_recall": 0.925,
+      "n": 400
+    },
+    "rwf2000_test_2s_windows": {
+      "accuracy": 0.85875,
+      "precision": 0.9442724458204335,
+      "recall": 0.7625,
+      "f1_score": 0.8437067773167357,
+      "auc_roc": 0.9624742187499999,
+      "normal_recall": 0.955,
+      "n": 1600
+    },
+    "scvd_test_whole_video": {
+      "accuracy": 0.8048780487804879,
+      "precision": 1.0,
+      "recall": 0.5555555555555556,
+      "f1_score": 0.7142857142857143,
+      "auc_roc": 0.9692028985507247,
+      "normal_recall": 1.0,
+      "n": 82
+    },
+    "scvd_test_2s_windows": {
+      "accuracy": 0.6358543417366946,
+      "precision": 1.0,
+      "recall": 0.43231441048034935,
+      "f1_score": 0.6036585365853658,
+      "auc_roc": 0.9332355349344978,
+      "normal_recall": 1.0,
+      "n": 357
+    },
+    "unseen_shop_footage_5s_clips": {
+      "false_alarm_rate": 0.03404255319148936,
+      "normal_recall": 0.9659574468085106,
+      "n": 235
+    }
+  },
+  "threshold": 0.71,
+  "note": "Threshold chosen on validation scenes. RWF-2000 official test split, no shared YouTube sources with train. Shop footage: non-violent DCSASS Shoplifting/Stealing clips from source videos kept out of training."
+}

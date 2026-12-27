@@ -8,8 +8,8 @@ export interface IncidentItem {
   timestamp?: number;
   bbox?: number[];
   object_id?: string;
-  evidence_sha256?: string;
-  crypto_seal?: string;
+  /** "model" = the video transformer, "rule" = a hand-written check such as fall detection */
+  source?: "model" | "rule";
 }
 
 export interface DetectedObject {
@@ -32,9 +32,8 @@ export interface ModelMetrics {
   precision?: number;
   recall?: number;
   auc_roc?: number;
-  detector_mAP50?: number;
-  detector_precision?: number;
-  detector_recall?: number;
+  normal_recall?: number;
+  n?: number;
 }
 
 export interface ModelStatus {
@@ -46,15 +45,33 @@ export interface ModelStatus {
   models?: {
     yolo?: { name: string; ready: boolean; classes: string; device: string };
     pose?: { name: string; ready: boolean; landmarks: number };
-    kerasLstm?: { name: string; ready: boolean; architecture: string };
+    violence?: { name: string; ready: boolean; role: string; device: string };
     incidentEngine?: { ready: boolean; capabilities: string[] };
   };
 }
 
+export interface VideoWindow {
+  start: number;
+  end: number;
+  score: number;
+}
+
+export interface SceneEvidence {
+  keyFrame: number;
+  peopleMax: number;
+  peopleInvolved: number;
+  closeContactFrames: number;
+  peakArmMotion: number;
+}
+
+/** The engine answered, but could not analyse the input. Not the same as "nothing found". */
+export class AnalysisError extends Error {}
+
 export interface PredictionResult {
   status: "success" | "error";
   isThreat: boolean;
-  label: "THREAT DETECTED" | "NORMAL / SECURE";
+  level?: "clear" | "review" | "threat";
+  label: "THREAT DETECTED" | "NEEDS REVIEW" | "NORMAL / SECURE";
   threatType: string;
   confidence: number;
   rawScore: number;
@@ -71,6 +88,15 @@ export interface PredictionResult {
   poses?: DetectedPose[];
   annotatedFrame?: string;
   message?: string;
+  evidence?: SceneEvidence;
+  incidentId?: string;
+  evidenceId?: string;
+  /** Only for uploaded recordings */
+  timeline?: VideoWindow[];
+  segments?: VideoWindow[];
+  peakWindow?: VideoWindow;
+  durationSeconds?: number;
+  truncated?: boolean;
 }
 
 export interface SingleFrameResult {
@@ -141,31 +167,43 @@ export async function checkModelServer(): Promise<ModelStatus> {
   };
 }
 
-export async function runModelPrediction(
-  frames: string[],
-  threshold = 0.5,
-): Promise<PredictionResult> {
-  let lastError: Error | null = null;
-
+async function postForVerdict(path: string, init: () => RequestInit, timeoutMs: number): Promise<PredictionResult> {
   for (const baseUrl of SERVER_URLS) {
+    let res: Response;
     try {
-      const res = await fetch(`${baseUrl}/predict`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ frames, threshold }),
-        signal: AbortSignal.timeout(45000),
-      });
-
-      if (res.ok) {
-        const data = (await res.json()) as PredictionResult;
-        return data;
-      }
+      res = await fetch(`${baseUrl}${path}`, { method: "POST", ...init(), signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
-      lastError = err as Error;
+      // A timeout means the engine is there but busy, so asking another address would only add load.
+      if (err instanceof DOMException && err.name === "TimeoutError") throw new AnalysisError("The AI engine took too long to answer.");
+      continue;
     }
+    const data = await res.json().catch(() => null);
+    if (res.ok && data) return data as PredictionResult;
+    if (data?.message) throw new AnalysisError(data.message);
   }
+  throw new Error("The AI engine is offline.");
+}
 
-  throw lastError || new Error("Failed to connect to CCTV AI model server");
+export function runModelPrediction(frames: string[], threshold = 0.5, source?: string): Promise<PredictionResult> {
+  return postForVerdict(
+    "/predict",
+    () => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify({ frames, threshold, source }) }),
+    45000,
+  );
+}
+
+/** Uploads a whole recording. The engine scans it in 5 second windows and returns a timeline. */
+export function analyzeVideoFile(file: File, threshold = 0.5): Promise<PredictionResult> {
+  return postForVerdict(
+    "/analyze-video",
+    () => {
+      const body = new FormData();
+      body.append("video", file);
+      body.append("threshold", String(threshold));
+      return { body };
+    },
+    600000,
+  );
 }
 
 export async function analyzeLiveFrame(
@@ -206,10 +244,14 @@ export async function resetAiEngine(): Promise<void> {
 /**
  * Captures an array of base64 frames (640x480 or native aspect ratio) from a live webcam
  */
+/** The violence model judges 16 frames spread over about 5 seconds. */
+export const WINDOW_FRAMES = 16;
+export const FRAME_INTERVAL_MS = 320;
+
 export async function captureWebcamSequence(
   video: HTMLVideoElement,
-  count = 15,
-  intervalMs = 100,
+  count = WINDOW_FRAMES,
+  intervalMs = FRAME_INTERVAL_MS,
   onProgress?: (current: number, total: number) => void,
 ): Promise<string[]> {
   const canvas = document.createElement("canvas");

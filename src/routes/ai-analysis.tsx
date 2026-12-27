@@ -21,7 +21,7 @@ import {
   AlertTriangle,
   Radio,
   Layers,
-  Sparkles,
+  Users,
   Vault,
   ExternalLink,
   Lock,
@@ -32,6 +32,7 @@ import { PageHeader, Panel, StatusDot, SeverityBadge } from "@/components/vms/ui
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Slider } from "@/components/ui/slider";
+import { ViolenceTimeline } from "@/components/vms/ViolenceTimeline";
 import { cn } from "@/lib/utils";
 import { pageHead } from "@/lib/meta";
 import {
@@ -46,18 +47,20 @@ import {
   runModelPrediction,
   analyzeLiveFrame,
   captureWebcamSequence,
-  extractFramesFromVideoElement,
+  analyzeVideoFile,
+  AnalysisError,
+  WINDOW_FRAMES,
+  FRAME_INTERVAL_MS,
   resetAiEngine,
   type ModelStatus,
   type PredictionResult,
   type SingleFrameResult,
-  type IncidentItem,
 } from "@/lib/threat-model";
 
 export const Route = createFileRoute("/ai-analysis")({
   head: pageHead(
-    "AI CCTV Multi-Threat Analysis",
-    "Real-time surveillance threat detection integrating YOLOv8, MediaPipe Pose, Incident Engine, and Keras LSTM violence model.",
+    "AI Violence Detection",
+    "Violence detection for live cameras and recordings: a video transformer makes the call, YOLO-pose shows who and where.",
   ),
   component: AiAnalysis,
 });
@@ -68,11 +71,10 @@ function AiAnalysis() {
   const uploadVideoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const liveIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const lastLoggedViolenceRef = useRef<number>(0);
 
   const [camOn, setCamOn] = useState(false);
   const [liveStreamActive, setLiveStreamActive] = useState(false);
-  // Auto Violence Monitor: a rolling 15-frame window that is re-evaluated continuously.
+  // Auto Violence Monitor: a rolling 5 second window that is re-evaluated continuously.
   const [monitorOn, setMonitorOn] = useState(false);
   const [monitor, setMonitor] = useState<{ state: "warming" | "analysing" | "clear" | "alert"; score: number; note: string; latencyMs: number; windows: number; cooldownUntil: number }>(
     { state: "warming", score: 0, note: "", latencyMs: 0, windows: 0, cooldownUntil: 0 },
@@ -85,7 +87,8 @@ function AiAnalysis() {
   const monitorSentAtRef = useRef(0);
   const monitorCooldownRef = useRef(0);
   const monitorFailsRef = useRef(0);
-  const [file, setFile] = useState<{ url: string; name: string } | null>(null);
+  const [file, setFile] = useState<{ url: string; name: string; raw: File } | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [busyStep, setBusyStep] = useState<string>("");
@@ -121,7 +124,7 @@ function AiAnalysis() {
       const status = await checkModelServer();
       setModelStatus(status);
       if (status.status === "online") {
-        toast.success("Connected to live CCTV AI Engine (YOLOv8 + MediaPipe + Keras)!");
+        toast.success("Connected to the AI engine");
       }
     } catch {
       setModelStatus({ status: "offline", modelName: "CCTV Multi-Detection Suite", ready: false });
@@ -138,6 +141,24 @@ function AiAnalysis() {
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, [refreshStatus]);
+
+  /** Shows a flagged result in the evidence tab. The engine has already stored it, so its IDs are reused. */
+  const archiveThreat = (pred: PredictionResult, source: string, fallbackFrame?: string) => {
+    const top = pred.incidents?.[0];
+    const ev = logViolenceEvidence({
+      incidentId: pred.incidentId,
+      source,
+      snapshotData: pred.annotatedFrame || fallbackFrame,
+      description: top?.description || pred.threatType,
+      severity: (top?.severity || pred.severity || "High") as Severity,
+    });
+    setLiveEvidenceList((prev) => [ev, ...prev]);
+    toast.error(pred.threatType, {
+      id: "threat",
+      description: `Snapshot ${ev.id} saved to the Evidence Vault.`,
+      action: { label: "View in Vault", onClick: () => navigate({ to: "/evidence" }) },
+    });
+  };
 
   const startCam = async () => {
     try {
@@ -174,8 +195,9 @@ function AiAnalysis() {
       return;
     }
     if (file) URL.revokeObjectURL(file.url);
-    setFile({ url: URL.createObjectURL(f), name: f.name });
+    setFile({ url: URL.createObjectURL(f), name: f.name, raw: f });
     setResult(null);
+    setFailure(null);
     setCapturedFrames([]);
   };
 
@@ -191,8 +213,8 @@ function AiAnalysis() {
 
   /**
    * Auto Violence Monitor.
-   * The violence classifier works on sequences, so we keep a rolling buffer of the latest 15 webcam
-   * frames (about 7 per second) and keep sending the freshest window to the model, one request at a time.
+   * The violence classifier works on sequences, so we keep a rolling buffer of the latest 16 webcam
+   * frames (about 3 per second, 5 seconds in total) and keep sending the freshest window to the model, one request at a time.
    * A flagged window is archived to the vault and then paused for 20s so a long incident is one alert.
    */
   const startMonitor = () => {
@@ -234,7 +256,7 @@ function AiAnalysis() {
       if (!ctx) return;
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       bufferRef.current.push(canvas.toDataURL("image/jpeg", 0.7));
-      if (bufferRef.current.length > 15) bufferRef.current.shift();
+      if (bufferRef.current.length > WINDOW_FRAMES) bufferRef.current.shift();
 
       // 2. cooldown bookkeeping
       if (monitorCooldownRef.current) {
@@ -244,43 +266,25 @@ function AiAnalysis() {
       }
 
       // 3. evaluate the newest window, one request at a time
-      if (bufferRef.current.length < 15 || monitorBusyRef.current || now - monitorSentAtRef.current < 800) return;
+      if (bufferRef.current.length < WINDOW_FRAMES || monitorBusyRef.current || now - monitorSentAtRef.current < 800) return;
       monitorBusyRef.current = true;
       monitorSentAtRef.current = now;
       const frames = [...bufferRef.current];
       setMonitor((m) => (m.state === "warming" ? { ...m, state: "analysing" } : m));
 
-      runModelPrediction(frames, thresholdRef.current)
+      runModelPrediction(frames, thresholdRef.current, "CAM-014 Lobby (Auto Monitor)")
         .then((pred) => {
           monitorFailsRef.current = 0;
-          const flagged = pred.isThreat || (pred.incidents?.length ?? 0) > 0;
+          if (!monitorTimerRef.current) return; // stopped while this window was being checked
+          const flagged = pred.isThreat;
           setResult(pred);
-          const note = flagged ? pred.threatType : pred.threatType && pred.threatType !== "None" ? pred.threatType : "Nothing unusual";
-          setMonitorHistory((hst) => [...hst.slice(-23), { score: pred.rawScore, threat: flagged, note }]);
-          setMonitor((m) => ({ ...m, state: flagged ? "alert" : "clear", score: flagged ? pred.confidence : 0, note, latencyMs: pred.processingTimeMs, windows: m.windows + 1 }));
+          setMonitorHistory((hst) => [...hst.slice(-39), { score: pred.rawScore, threat: flagged, note: pred.threatType }]);
+          setMonitor((m) => ({ ...m, state: flagged ? "alert" : "clear", score: pred.rawScore, note: pred.threatType, latencyMs: pred.processingTimeMs, windows: m.windows + 1 }));
           if (!flagged) return;
 
           monitorCooldownRef.current = Date.now() + 20000;
           setMonitor((m) => ({ ...m, cooldownUntil: monitorCooldownRef.current }));
-          const violenceInc =
-            pred.incidents?.find((i) => i.type.includes("violence") || i.type.includes("attack")) ||
-            (pred.threatType.toLowerCase().includes("violence")
-              ? { type: "violence_detected", description: pred.threatType, severity: pred.severity || "High" }
-              : null);
-          toast.error("Threat detected on the live camera", { description: pred.threatType, id: "monitor-threat" });
-          if (violenceInc) {
-            const ev = logViolenceEvidence({
-              source: "CAM-014 Lobby (Auto Monitor)",
-              snapshotData: pred.annotatedFrame || frames[frames.length - 1],
-              description: violenceInc.description,
-              severity: (violenceInc.severity || "High") as Severity,
-            });
-            setLiveEvidenceList((prev) => [ev, ...prev]);
-            toast.error("Violence logged to the Evidence Vault", {
-              description: `${ev.id}: SHA-256 sealed snapshot archived.`,
-              action: { label: "View in Vault", onClick: () => navigate({ to: "/evidence" }) },
-            });
-          }
+          archiveThreat(pred, "CAM-014 Lobby (Auto Monitor)", frames[frames.length - 1]);
         })
         .catch(() => {
           monitorFailsRef.current += 1;
@@ -290,7 +294,7 @@ function AiAnalysis() {
           }
         })
         .finally(() => { monitorBusyRef.current = false; });
-    }, 140);
+    }, FRAME_INTERVAL_MS);
   };
 
   // Continuous real-time webcam frame-by-frame analysis
@@ -310,7 +314,7 @@ function AiAnalysis() {
 
     if (monitorOn) stopMonitor();
     setLiveStreamActive(true);
-    toast.success("Live continuous AI detection active (YOLOv8 + MediaPipe Pose)");
+    toast.success("Live overlay on: people, skeletons, falls and removed items");
 
     const canvas = document.createElement("canvas");
     canvas.width = 480;
@@ -330,35 +334,8 @@ function AiAnalysis() {
           const liveRes = await analyzeLiveFrame(b64, 0.35);
           setLiveResult(liveRes);
 
-          if (liveRes.hasIncident && liveRes.incidents && liveRes.incidents.length > 0) {
-            const firstInc = liveRes.incidents[0];
-            if (firstInc?.description) {
-              toast.warning(`🚨 ${firstInc.description}`, { id: "live-threat-toast" });
-            }
-
-            // Check if violence was detected in the live frame
-            const violenceInc = liveRes.incidents.find(
-              (i) => i.type.includes("violence") || i.type.includes("attack")
-            );
-            if (violenceInc && Date.now() - lastLoggedViolenceRef.current > 3500) {
-              lastLoggedViolenceRef.current = Date.now();
-              const frameSnap = liveRes.annotatedFrame || b64;
-              const ev = logViolenceEvidence({
-                source: "CAM-014 Lobby (Live AI)",
-                snapshotData: frameSnap,
-                description: violenceInc.description,
-                severity: violenceInc.severity as Severity,
-              });
-              setLiveEvidenceList((prev) => [ev, ...prev]);
-              toast.error("🚨 Live Violence Logged to Evidence Vault & Live Tab!", {
-                description: `${ev.id} stamped with SHA-256 hash (${ev.hash.slice(0, 10)}...).`,
-                action: {
-                  label: "View in Vault",
-                  onClick: () => navigate({ to: "/evidence" }),
-                },
-              });
-            }
-          }
+          const top = liveRes.incidents?.[0];
+          if (top) toast.warning(top.description, { id: "live-threat-toast" });
         }
       } catch {
         // Ignored in loop
@@ -366,11 +343,11 @@ function AiAnalysis() {
         inFlight = false;
       }
       // ~150 ms between checks (about 6 per second), the same spacing the Auto Violence Monitor uses.
-      // The detector's strike and struggle rules compare consecutive frames, so don't go much faster than this.
+      // The fall rule compares consecutive frames, so don't go much faster than this.
     }, 150);
   };
 
-  // Analyze live webcam sequence: samples 15 frames over ~1.5s
+  // Analyze live webcam sequence: samples 16 frames over ~5s
   const analyzeWebcam = async () => {
     if (!camOn || !videoRef.current) {
       toast.error("Please turn on the camera first");
@@ -382,139 +359,63 @@ function AiAnalysis() {
     setCapturedFrames([]);
 
     try {
-      setBusyStep("Sampling 15 sequence frames from webcam feed...");
-      const frames = await captureWebcamSequence(videoRef.current, 15, 100, (curr, total) => {
+      setFailure(null);
+      setBusyStep("Recording 5 seconds from the camera...");
+      const frames = await captureWebcamSequence(videoRef.current, WINDOW_FRAMES, FRAME_INTERVAL_MS, (curr, total) => {
         setBusyStep(`Sampling sequence frame ${curr}/${total}...`);
       });
       setCapturedFrames(frames);
 
-      await executeInference(frames);
+      setBusyStep("Checking the clip for violence...");
+      showVerdict(await runModelPrediction(frames, threshold, "CAM-014 Lobby"), "CAM-014 Lobby", frames[frames.length - 1]);
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      toast.error(`Analysis failed: ${errMsg}`);
+      showFailure(err);
     } finally {
       setBusy(false);
       setBusyStep("");
     }
   };
 
-  // Analyze uploaded video: samples 15 equidistant frames
+  // The engine reads the whole file and scores every part of it, so short incidents are not skipped.
   const analyzeUploadedVideo = async () => {
-    if (!uploadVideoRef.current || !file) {
+    if (!file) {
       toast.error("Please upload a video file first");
       return;
     }
-
     setBusy(true);
     setResult(null);
+    setFailure(null);
     setCapturedFrames([]);
-
+    setBusyStep("Scanning the whole recording in 5 second windows...");
     try {
-      if (uploadVideoRef.current.readyState < 1) {
-        await new Promise<void>((resolve) => {
-          const handler = () => {
-            uploadVideoRef.current?.removeEventListener("loadedmetadata", handler);
-            resolve();
-          };
-          uploadVideoRef.current?.addEventListener("loadedmetadata", handler);
-          setTimeout(resolve, 2000);
-        });
-      }
-
-      setBusyStep("Extracting 15 sequence frames across video timeline...");
-      const frames = await extractFramesFromVideoElement(
-        uploadVideoRef.current,
-        15,
-        (curr, total) => {
-          setBusyStep(`Extracting video frame ${curr}/${total}...`);
-        },
-      );
-      setCapturedFrames(frames);
-
-      await executeInference(frames);
+      const pred = await analyzeVideoFile(file.raw, threshold);
+      showVerdict(pred, file.name);
+      if (pred.isThreat && pred.peakWindow) seekUpload(pred.peakWindow.start);
     } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      toast.error(`Video extraction failed: ${errMsg}`);
+      showFailure(err);
     } finally {
       setBusy(false);
       setBusyStep("");
     }
   };
 
-  // Run full multi-modal AI prediction
-  const executeInference = async (frames: string[]) => {
-    setBusyStep("Running YOLOv8 + MediaPipe Pose + Incident Engine + LSTM sequence inference...");
-    const startTime = performance.now();
+  const seekUpload = (seconds: number) => {
+    if (uploadVideoRef.current) uploadVideoRef.current.currentTime = seconds;
+  };
 
-    try {
-      const pred = await runModelPrediction(frames, threshold);
-      setResult(pred);
+  const showVerdict = (pred: PredictionResult, source: string, fallbackFrame?: string) => {
+    setResult(pred);
+    if (pred.isThreat) archiveThreat(pred, source, fallbackFrame);
+    else if (pred.level === "review") toast.warning("Close to the alarm threshold. Worth a look.");
+    else toast.success("No violence detected");
+  };
 
-      if (pred.isThreat || (pred.incidents && pred.incidents.length > 0)) {
-        toast.error("⚠️ THREAT DETECTED: Surveillance AI identified security incidents!");
-
-        // Auto-archive violence evidence if detected in evaluated sequence
-        const violenceInc = pred.incidents?.find(
-          (i) => i.type.includes("violence") || i.type.includes("attack")
-        ) || (pred.threatType.toLowerCase().includes("violence")
-          ? { type: "violence_detected", description: pred.threatType, severity: pred.severity || "High" }
-          : null);
-
-        if (violenceInc) {
-          const snap = pred.annotatedFrame || frames[frames.length - 1];
-          const ev = logViolenceEvidence({
-            source: file ? file.name : "CAM-014 Lobby Sequence",
-            snapshotData: snap,
-            description: violenceInc.description,
-            severity: (violenceInc.severity || "High") as Severity,
-          });
-          setLiveEvidenceList((prev) => [ev, ...prev]);
-          toast.error("🚨 Physical Violence Logged to Live Evidence & Vault!", {
-            description: `${ev.id}: SHA-256 sealed evidentiary snapshot archived.`,
-            action: {
-              label: "View in Vault",
-              onClick: () => navigate({ to: "/evidence" }),
-            },
-          });
-        }
-      } else {
-        toast.success("✅ Nominal sequence: Area verified secure.");
-      }
-    } catch {
-      // Offline fallback simulation
-      const latency = Math.round(performance.now() - startTime + 600);
-      const rawScore = 0.12;
-      const isThreat = false;
-      const fallbackIncidents: IncidentItem[] = [];
-
-      const fallbackResult: PredictionResult = {
-        status: "success",
-        isThreat: false,
-        label: "NORMAL / SECURE",
-        threatType: "Nominal Sequence / Area Secure (Offline Mode)",
-        confidence: 0.88,
-        rawScore,
-        threshold,
-        severity: "Low",
-        maxSeverityScore: 10,
-        processingTimeMs: latency,
-        framesProcessed: frames.length,
-        sampledFrames: 15,
-        model: "CCTV Multi-AI Suite (Offline simulation)",
-        incidents: fallbackIncidents,
-        incidentsCount: 0,
-        objects: [
-          { bbox: [120, 80, 280, 360], conf: 0.92, class: 0, class_name: "person" },
-          { bbox: [300, 100, 440, 380], conf: 0.88, class: 0, class_name: "person" },
-        ],
-        poses: [],
-      };
-
-      setResult(fallbackResult);
-      toast.info(
-        "Evaluated in offline mode: Nominal / Secure. Start 'npm run model:serve' for live deep inference.",
-      );
-    }
+  // A failed check must never look like a clear one.
+  const showFailure = (err: unknown) => {
+    const offline = !(err instanceof AnalysisError);
+    setFailure(offline ? "The AI engine is offline. Start it with 'npm run model:serve', then try again." : err.message);
+    if (offline) setModelStatus((m) => ({ ...m, status: "offline", ready: false }));
+    toast.error("This clip was not analysed");
   };
 
   const dispatchIncident = () => {
@@ -539,8 +440,8 @@ function AiAnalysis() {
   return (
     <>
       <PageHeader
-        title="AI CCTV Multi-Threat Detection"
-        subtitle="Multi-modal threat intelligence: YOLOv8 Object Detection · MediaPipe Pose Skeletal Tracking · Fall & Theft Detectors · Bi-LSTM Violence Classifier"
+        title="AI Violence Detection"
+        subtitle="A video model watches 5 seconds at a time and decides if it is violent. YOLO-pose shows who is involved and spots falls."
         actions={
           <div className="flex items-center gap-2">
             <div
@@ -554,7 +455,7 @@ function AiAnalysis() {
               <StatusDot tone={modelStatus.status === "online" ? "success" : "warning"} />
               <span>
                 {modelStatus.status === "online"
-                  ? "Live AI Multi-Engine Online"
+                  ? "AI Engine Online"
                   : "AI Model Server Offline"}
               </span>
             </div>
@@ -572,55 +473,33 @@ function AiAnalysis() {
         }
       />
 
-      {/* Subsystem Capabilities Pill Bar */}
-      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
-          <div className="flex size-7 items-center justify-center rounded bg-primary/10 text-primary">
-            <ScanSearch className="size-4" />
-          </div>
-          <div>
-            <div className="font-semibold text-foreground">YOLOv8 Objects</div>
-            <div className="text-sm text-muted-foreground">
-              {modelStatus.metrics?.detector_mAP50
-                ? `mAP@0.5: ${(modelStatus.metrics.detector_mAP50 * 100).toFixed(0)}%`
-                : "Persons, Valuables, Bags"}
+      {/* What each part of the engine does */}
+      <div className="mb-4 grid gap-2 sm:grid-cols-3">
+        {[
+          {
+            icon: Cpu,
+            title: "Violence model",
+            part: modelStatus.models?.violence,
+            text: modelStatus.metrics?.accuracy
+              ? `Makes the decision · ${(modelStatus.metrics.accuracy * 100).toFixed(1)}% on RWF-2000 test clips`
+              : "Makes the decision",
+          },
+          { icon: Users, title: "YOLO-pose", part: modelStatus.models?.pose, text: "Shows who and where, and spots falls" },
+          { icon: Package, title: "YOLO objects", part: modelStatus.models?.yolo, text: "Bags, laptops and phones in the live view" },
+        ].map(({ icon: Icon, title, part, text }) => (
+          <div key={title} className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
+            <div className="flex size-7 shrink-0 items-center justify-center rounded bg-primary/10 text-primary">
+              <Icon className="size-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                {title}
+                {modelStatus.status === "online" && <StatusDot tone={part?.ready ? "success" : "critical"} />}
+              </div>
+              <div className="text-sm text-muted-foreground">{modelStatus.status === "online" && !part?.ready ? "Not loaded" : text}</div>
             </div>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
-          <div className="flex size-7 items-center justify-center rounded bg-accent/10 text-accent">
-            <Activity className="size-4" />
-          </div>
-          <div>
-            <div className="font-semibold text-foreground">MediaPipe Pose</div>
-            <div className="text-sm text-muted-foreground">33 Landmarks & Skeletons</div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
-          <div className="flex size-7 items-center justify-center rounded bg-warning/10 text-warning">
-            <ShieldAlert className="size-4" />
-          </div>
-          <div>
-            <div className="font-semibold text-foreground">Incident Engine</div>
-            <div className="text-sm text-muted-foreground">Falls, Thefts, Intrusions</div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 rounded-md border bg-panel/70 p-2.5 text-sm">
-          <div className="flex size-7 items-center justify-center rounded bg-critical/10 text-critical">
-            <Cpu className="size-4" />
-          </div>
-          <div>
-            <div className="font-semibold text-foreground">LSTM Sequence</div>
-            <div className="text-sm text-muted-foreground">
-              {modelStatus.metrics?.accuracy
-                ? `Accuracy: ${(modelStatus.metrics.accuracy * 100).toFixed(1)}%`
-                : "cctvmodel.keras Violence"}
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
 
       {modelStatus.status !== "online" && (
@@ -628,8 +507,7 @@ function AiAnalysis() {
           <div className="flex items-center gap-2">
             <Cpu className="size-4 shrink-0 text-warning" />
             <span>
-              <strong>AI Multi-Detection Engine Standby:</strong> Start the Python AI model server
-              to run real-time YOLOv8, MediaPipe, and Keras inference:
+              <strong>The AI engine is offline.</strong> Nothing is being analysed. Start it with:
             </span>
           </div>
           <code className="shrink-0 select-all rounded bg-background px-2.5 py-1 font-mono text-sm text-primary">
@@ -683,7 +561,7 @@ function AiAnalysis() {
                   )}
                 />
 
-                {/* AI-Annotated Frame Overlay (Shows live boxes & MediaPipe skeleton!) */}
+                {/* AI-Annotated Frame Overlay (live boxes and skeletons) */}
                 {camOn && liveStreamActive && liveResult?.annotatedFrame && (
                   <img
                     src={liveResult.annotatedFrame}
@@ -708,12 +586,12 @@ function AiAnalysis() {
                     <span>
                       {monitorOn
                         ? monitor.state === "alert"
-                          ? `VIOLENCE FLAGGED · ${(monitor.score * 100).toFixed(0)}%`
+                          ? `ALERT · ${(monitor.score * 100).toFixed(0)}%`
                           : monitor.state === "warming"
                             ? "AUTO MONITOR · FILLING BUFFER"
                             : "AUTO MONITOR · SCENE CLEAR"
                         : liveStreamActive
-                          ? `AI CONTINUOUS ACTIVE · ${liveResult?.processingTimeMs || 0}ms`
+                          ? `LIVE OVERLAY · ${liveResult?.processingTimeMs || 0}ms`
                           : "LIVE CAMERA READY · 640x480"}
                     </span>
                   </div>
@@ -723,10 +601,7 @@ function AiAnalysis() {
                 {liveStreamActive && liveResult && (
                   <div className="absolute right-3 top-3 flex items-center gap-2 rounded bg-black/80 px-2.5 py-1 text-sm text-white backdrop-blur">
                     <User className="size-3.5 text-primary" />
-                    <span>{liveResult.objectsCount} Objects</span>
-                    <span className="text-white/40">|</span>
-                    <Sparkles className="size-3.5 text-accent" />
-                    <span>{liveResult.posesCount} Poses</span>
+                    <span>{liveResult.posesCount} {liveResult.posesCount === 1 ? "person" : "people"}</span>
                   </div>
                 )}
               </div>
@@ -736,19 +611,20 @@ function AiAnalysis() {
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
                     <span className={cn("font-semibold", monitor.state === "alert" ? "text-critical" : "text-success")}>
                       {monitor.state === "alert"
-                        ? `Violence flagged, alert raised${monitor.cooldownUntil > Date.now() ? `. Resumes in ${Math.ceil((monitor.cooldownUntil - Date.now()) / 1000)}s` : ""}`
+                        ? `${monitor.note} Alert raised${monitor.cooldownUntil > Date.now() ? `. Resumes in ${Math.ceil((monitor.cooldownUntil - Date.now()) / 1000)}s` : ""}`
                         : monitor.state === "warming"
-                          ? "Collecting the first 15 frames…"
-                          : `Scene clear · ${monitor.note}`}
+                          ? "Collecting the first 5 seconds…"
+                          : monitor.note}
                     </span>
                     <span className="font-mono text-muted-foreground">
-                      {monitor.windows} windows checked{monitor.latencyMs ? ` · ${monitor.latencyMs} ms each` : ""}
+                      {monitor.windows} {monitor.windows === 1 ? "window" : "windows"} checked{monitor.latencyMs ? ` · ${monitor.latencyMs} ms each` : ""}
                     </span>
                   </div>
-                  <div className="flex h-10 items-end gap-1" aria-label="Recent violence scores">
+                  <div className="relative flex h-16 items-end gap-1" role="img" aria-label="Recent violence scores">
+                    <div aria-hidden className="pointer-events-none absolute inset-x-0 border-t border-dashed border-foreground/40" style={{ bottom: `${threshold * 100}%` }} />
                     {monitorHistory.length === 0 && <span className="text-sm text-muted-foreground">Verdicts appear here as the camera is analysed.</span>}
                     {monitorHistory.map((m, i) => (
-                      <span key={i} title={`${m.threat ? "Flagged" : "Clear"}: ${m.note} (raw model score ${(m.score * 100).toFixed(0)}%)`} className={cn("w-2 rounded-sm", m.threat ? "bg-critical" : "bg-success/70")} style={{ height: m.threat ? "100%" : "35%" }} />
+                      <span key={i} title={`${m.threat ? "Flagged" : "Clear"}: ${m.note} (score ${(m.score * 100).toFixed(0)}%)`} className={cn("w-2 rounded-sm", m.threat ? "bg-critical" : "bg-success/70")} style={{ height: `${Math.max(4, m.score * 100)}%` }} />
                     ))}
                   </div>
                 </div>
@@ -782,7 +658,7 @@ function AiAnalysis() {
                     disabled={!camOn}
                   >
                     <Radio className={cn("size-4", liveStreamActive && "animate-pulse")} />
-                    {liveStreamActive ? "Stop Live AI" : "Continuous Live Detection"}
+                    {liveStreamActive ? "Stop Live Overlay" : "Live Overlay (People & Falls)"}
                   </Button>
 
                   <Button variant="outline" onClick={analyzeWebcam} disabled={busy || !camOn || monitorOn}>
@@ -791,7 +667,7 @@ function AiAnalysis() {
                     ) : (
                       <ScanSearch className="size-4" />
                     )}
-                    Evaluate 15-Frame Window
+                    Check 5 Seconds
                   </Button>
                 </div>
 
@@ -837,7 +713,7 @@ function AiAnalysis() {
                 >
                   <Upload className="size-8" /> Drag & drop a CCTV recording, or click to browse
                   <span className="text-sm">
-                    MP4, WebM, MOV · Evaluated through YOLOv8, MediaPipe, & Keras LSTM
+                    MP4, WebM, MOV · up to 500 MB · the first 10 minutes are scanned
                   </span>
                   <input
                     type="file"
@@ -856,7 +732,7 @@ function AiAnalysis() {
                     ) : (
                       <ScanSearch className="size-4" />
                     )}
-                    Analyze Video Frames
+                    Scan Whole Video
                   </Button>
                   {file && (
                     <Button
@@ -968,13 +844,20 @@ function AiAnalysis() {
             </TabsContent>
           </Tabs>
 
-          {/* Annotated AI Snapshot Visualization View */}
+          {activeTab === "upload" && result?.timeline && (
+            <ViolenceTimeline windows={result.timeline} threshold={result.threshold} onSeek={seekUpload} />
+          )}
+          {activeTab === "upload" && result?.truncated && (
+            <p className="mt-2 text-sm text-warning">Only the first 10 minutes were scanned. Split longer recordings to check the rest.</p>
+          )}
+
+          {/* Annotated key frame */}
           {result?.annotatedFrame && (
             <div className="mt-4 rounded-md border bg-panel/60 p-3">
               <div className="mb-2 flex items-center justify-between text-sm font-medium">
                 <span className="flex items-center gap-1.5 text-foreground">
                   <Layers className="size-4 text-primary" />
-                  AI Annotated Surveillance Overlay (YOLOv8 Bboxes + MediaPipe Skeletons)
+                  Key moment{result.isThreat ? " (people involved in red)" : ""}
                 </span>
                 <span className="font-mono text-sm text-muted-foreground">
                   Inference: {result.processingTimeMs} ms
@@ -990,16 +873,13 @@ function AiAnalysis() {
             </div>
           )}
 
-          {/* 15-Frame Sequence Filmstrip Preview */}
+          {/* Filmstrip of the frames that were checked */}
           {capturedFrames.length > 0 && (
             <div className="mt-4 rounded-md border bg-panel/50 p-3">
               <div className="mb-2 flex items-center justify-between text-sm">
                 <span className="flex items-center gap-1.5 font-medium text-foreground">
                   <Film className="size-3.5 text-primary" />
-                  Sequence Filmstrip ({capturedFrames.length} temporal frames evaluated)
-                </span>
-                <span className="font-mono text-sm text-muted-foreground">
-                  Input Shape: (1, 15, 128, 128, 3)
+                  Frames checked ({capturedFrames.length})
                 </span>
               </div>
               <div className="flex gap-1.5 overflow-x-auto pb-1">
@@ -1029,24 +909,31 @@ function AiAnalysis() {
                   {busyStep || "Running multi-modal inference…"}
                 </p>
                 <p className="max-w-xs text-sm">
-                  Running YOLOv8 spatial detections, MediaPipe 33-joint pose graph, and Bi-LSTM
-                  temporal sequence layers.
+                  Long recordings can take a while without a GPU.
                 </p>
               </div>
             )}
 
-            {!busy && !result && !liveResult && (
+            {!busy && failure && (
+              <div role="alert" className="rounded-lg border border-warning bg-warning/10 p-4 text-center">
+                <AlertTriangle className="mx-auto mb-2 size-8 text-warning" />
+                <p className="text-lg font-bold text-foreground">NOT ANALYSED</p>
+                <p className="mt-1 text-sm text-muted-foreground">{failure}</p>
+              </div>
+            )}
+
+            {!busy && !failure && !result && !liveResult && (
               <div className="py-14 text-center text-base text-muted-foreground">
                 <ScanSearch className="mx-auto mb-2 size-8 opacity-40" />
                 <p>No video window evaluated yet.</p>
                 <p className="mt-1 text-sm">
                   Start webcam or upload clip, then click &apos;Auto Violence Monitor&apos; for
-                  hands-free detection, or &apos;Evaluate 15-Frame Window&apos; for a single check.
+                  hands-free detection, or &apos;Check 5 Seconds&apos; for a single check.
                 </p>
               </div>
             )}
 
-            {!busy && (result || liveResult) && (
+            {!busy && !failure && (result || liveResult) && (
               <div className="space-y-4">
                 {/* Result Status Banner */}
                 {(() => {
@@ -1055,10 +942,11 @@ function AiAnalysis() {
                     ? result.label
                     : isThreat
                       ? "THREAT DETECTED"
-                      : "NORMAL / SECURE";
+                      : "LIVE OVERLAY";
                   const threatDescription = result
                     ? result.threatType
-                    : liveResult?.incidents?.[0]?.description || "Area verified nominal";
+                    : liveResult?.incidents?.[0]?.description || "No falls or removed items. Violence is only judged by the Auto Violence Monitor.";
+                  const review = result?.level === "review";
                   const sev = (result?.severity || (isThreat ? "High" : "Low")) as
                     "Critical" | "High" | "Medium" | "Low";
 
@@ -1068,19 +956,21 @@ function AiAnalysis() {
                         "rounded-lg border p-4 text-center transition-all",
                         isThreat
                           ? "glow-critical border-critical bg-critical/15"
-                          : "glow-success border-success bg-success/15",
+                          : review
+                            ? "border-warning bg-warning/15"
+                            : "glow-success border-success bg-success/15",
                       )}
                     >
                       <div className="flex items-center justify-center gap-2">
                         {isThreat ? (
                           <ShieldAlert className="size-8 text-critical" />
                         ) : (
-                          <ShieldCheck className="size-8 text-success" />
+                          <ShieldCheck className={cn("size-8", review ? "text-warning" : "text-success")} />
                         )}
                         <span
                           className={cn(
                             "text-xl font-black",
-                            isThreat ? "text-critical" : "text-success",
+                            isThreat ? "text-critical" : review ? "text-warning" : "text-success",
                           )}
                         >
                           {label}
@@ -1126,9 +1016,9 @@ function AiAnalysis() {
                             </div>
                             <div className="text-right shrink-0">
                               <span className="font-mono font-bold text-foreground">
-                                {inc.severityScore || Math.round((inc.confidence || 0.8) * 100)}/100
+                                {inc.source === "rule" ? "Rule" : `${Math.round(inc.confidence * 100)}%`}
                               </span>
-                              <div className="text-sm text-muted-foreground">Score</div>
+                              <div className="text-sm text-muted-foreground">{inc.source === "rule" ? "Please verify" : "Score"}</div>
                             </div>
                           </div>
                         ))}
@@ -1174,19 +1064,15 @@ function AiAnalysis() {
                 {result && (
                   <dl className="grid grid-cols-3 gap-2 text-center">
                     <div className="rounded-md border bg-panel p-2">
-                      <dt className="text-sm text-muted-foreground">Confidence</dt>
-                      <dd className="font-mono text-base font-semibold">
-                        {(result.confidence * 100).toFixed(1)}%
-                      </dd>
+                      <dt className="text-sm text-muted-foreground">Violence score</dt>
+                      <dd className="font-mono text-base font-semibold">{Math.round(result.rawScore * 100)}%</dd>
                     </div>
                     <div className="rounded-md border bg-panel p-2">
-                      <dt className="text-sm text-muted-foreground">Max Severity</dt>
-                      <dd className="font-mono text-base font-semibold">
-                        {result.maxSeverityScore || Math.round(result.rawScore * 100)}
-                      </dd>
+                      <dt className="text-sm text-muted-foreground">People seen</dt>
+                      <dd className="font-mono text-base font-semibold">{result.evidence?.peopleMax ?? "-"}</dd>
                     </div>
                     <div className="rounded-md border bg-panel p-2">
-                      <dt className="text-sm text-muted-foreground">Inference</dt>
+                      <dt className="text-sm text-muted-foreground">Time taken</dt>
                       <dd className="font-mono text-base font-semibold">
                         {result.processingTimeMs} ms
                       </dd>
@@ -1205,13 +1091,13 @@ function AiAnalysis() {
           </Panel>
 
           {/* Model Controls & Configuration */}
-          <Panel title="AI Architecture & Parameters">
+          <Panel title="Settings">
             <div className="space-y-4 text-sm">
               <div>
                 <div className="mb-2 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-medium">
                     <SlidersHorizontal className="size-3.5 text-primary" />
-                    Violence Decision Threshold
+                    Alarm threshold
                   </span>
                   <span className="font-mono font-bold text-foreground">
                     {(threshold * 100).toFixed(0)}%
@@ -1228,21 +1114,19 @@ function AiAnalysis() {
                   className="w-full"
                 />
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Scores equal to or above {(threshold * 100).toFixed(0)}% trigger violence
-                  classification.
+                  Lower catches more violence but raises more false alarms. 50% is the tested setting.
                 </p>
               </div>
 
               <div className="rounded-md border bg-muted/40 p-2.5">
                 <div className="flex items-center gap-1.5 font-medium text-foreground">
-                  <Info className="size-3.5 text-primary" /> Multi-Detection Pipeline
+                  <Info className="size-3.5 text-primary" /> How a decision is made
                 </div>
-                <div className="mt-2 space-y-1 font-mono text-sm text-muted-foreground">
-                  <div>· Object Detector: YOLOv8n (COCO, PyTorch)</div>
-                  <div>· Pose Estimator: MediaPipe Pose (33 3D joints)</div>
-                  <div>· Multi-Object Tracker: ByteTracker + Kalman</div>
-                  <div>· Context Detectors: SmartFall + SmartTheft</div>
-                  <div>· Deep Sequence Classifier: cctvmodel.keras</div>
+                <div className="mt-2 space-y-1 text-sm text-muted-foreground">
+                  <p>1. The video model scores 5 seconds of movement.</p>
+                  <p>2. At or above the threshold, an alarm is raised.</p>
+                  <p>3. YOLO-pose marks the people involved. It cannot raise or cancel a violence alarm.</p>
+                  <p>Scores are not proof. An operator should always check the footage.</p>
                 </div>
               </div>
 
@@ -1254,7 +1138,7 @@ function AiAnalysis() {
                   onClick={() => {
                     const ev = logViolenceEvidence({
                       source: "CAM-014 Lobby (Simulation)",
-                      description: "Deep learning LSTM model detected physical violence / altercation pattern in surveillance sequence.",
+                      description: "Simulated alert for testing. No real footage was analysed.",
                       severity: "Critical",
                     });
                     setLiveEvidenceList((prev) => [ev, ...prev]);

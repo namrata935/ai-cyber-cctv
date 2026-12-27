@@ -6,8 +6,8 @@ numpy
 opencv-python
 scipy
 ultralytics
-tensorflow
-mediapipe
+torch
+torchvision
 albumentations
 # for collectors/tests and other Python tests
 pytest
