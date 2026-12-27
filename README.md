@@ -59,8 +59,9 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8001
 python -m pytest
 
-# Run ML anomaly detection evaluation on realistic synthetic telemetry:
-python scripts/generate_synthetic_logs.py
+# Train, evaluate and save the anomaly model on the synthetic dataset
+# (the backend also does this itself on first start):
+python scripts/train_ml_model.py --export-csv
 ```
 
 ### ML Anomaly Detection (Phase 3)

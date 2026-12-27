@@ -37,7 +37,7 @@ The identity graph is built from recorded events. It visualizes relationships am
 
 ### Isolation Forest
 
-The Isolation Forest detector is a separate ML component. The evaluation script generates synthetic event histories and reports how the model scores those examples. The current real-time event-processing path does not call the Isolation Forest, so running the evaluation does not create live ML alerts in the frontend. Present it separately from the rule-based demo.
+The Isolation Forest detector scores live events (see *Smarter detection* below). It starts from a model pretrained on a synthetic dataset of four weeks of operator activity with labelled attacks, because a new installation has no history to learn from. The **ML anomaly model** panel on the Cyber page shows that model's evaluation on days it never saw. Say clearly that these numbers come from synthetic data, not from a real site.
 
 ## What is live and what is demo data
 
@@ -276,20 +276,30 @@ if ($alert) {
 
 The frontend also has controls to acknowledge and resolve alerts. Explain that **acknowledged** means an operator is investigating; **resolved** means the operator has finished handling it.
 
-## Run the Isolation Forest evaluation separately
+## Train and evaluate the anomaly model
 
-From the repository root:
+The backend does this by itself on first start (a few seconds, in the background) and saves the model in `cyber_analytics/ml_models/`. To retrain it, change the dataset, or get the report and dataset as files:
 
 ```powershell
 cd D:\7thsem\screenshot-to-soul-1078\cyber_analytics
-..\.venv\Scripts\python.exe scripts/generate_synthetic_logs.py
+..\.venv\Scripts\python.exe scripts/train_ml_model.py --export-csv
 ```
 
-This runs an offline evaluation against generated histories and attacks, then prints evaluation results. It does not send ML alerts to the frontend.
+It generates 28 days of activity for four users (day-shift SOC analyst, operator, night guard, sysadmin) plus four attack types, trains on the first 17 days of normal activity and scores every event of the last 11 days. It prints precision, recall, F1, accuracy, false-positive rate, the confusion matrix and detection per attack type, and writes `ml_models/anomaly_model.pkl`, `anomaly_report.json` and `synthetic_dataset.csv`. Restart the backend to load a retrained model. Options: `--days`, `--events-per-day`, `--attacks`, `--seed`.
+
+With the default settings: precision 83.3%, recall 100%, F1 90.9%, false-positive rate 2.2%. 20 of the 29 false alarms are the targeted user's own activity within an hour of an attack on their account.
+
+**See it flag something:** the synthetic users exist inside the model, so their accounts can be tested at once. Here the operator `usr_bob` downloads a video from a machine and address he has never used:
+
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:8001/api/v1/security-events -ContentType application/json -Body '{"event_type":"VIDEO_DOWNLOAD","user_id":"usr_bob","username_attempted":"bob_operator","ip_address":"185.220.101.7","user_agent":"python-requests/2.31","camera_id":"CAM-003-VAULT","video_id":"vault_archive_01"}'
+```
+
+An `ML_ANOMALY` alert appears with its reasons (never-seen device and IP, download from an untrusted device, and the hour or day if unusual). A login from a new device during the user's usual hours alone scores below the alert threshold, on purpose: people do get new laptops.
 
 ## Suggested explanation for a presentation
 
-> “The rule-based monitor records activity such as failed logins, denied access, video views, and camera events. It checks recent event patterns against rules. When a pattern crosses a threshold, it stores an alert for an operator to review. The identity graph adds context by showing relationships among users, devices, network identifiers, and cameras. In this classroom demo, I generate controlled example events against local demo endpoints; the backend processing is real, but the activity is simulated. The Isolation Forest evaluation is a separate offline demonstration.”
+> “The rule-based monitor records activity such as failed logins, denied access, video views, and camera events. It checks recent event patterns against rules. When a pattern crosses a threshold, it stores an alert for an operator to review. The identity graph adds context by showing relationships among users, devices, network identifiers, and cameras. In this classroom demo, I generate controlled example events against local demo endpoints; the backend processing is real, but the activity is simulated. The anomaly model was pretrained and evaluated on synthetic activity, and it scores live events against each user's normal behaviour.”
 
 ## Real camera monitoring
 
@@ -328,7 +338,7 @@ Limitations: stream URLs, including camera passwords, are stored in the backend 
 
 - **Grouped alerts:** a rule that keeps firing for the same IP, user or camera updates its open alert instead of adding rows, for `ALERT_DEDUP_WINDOW_SECONDS` (15 min) after the last repeat. The alert feed shows the count, for example **×7**. A resolved alert is never reused: the next attack opens a new one.
 - **Multi-stage escalation:** when one IP, user or camera has open alerts from 3 or more different rules within an hour (`ESCALATION_MIN_RULES`, `ESCALATION_WINDOW_SECONDS`), a critical `RULE_MULTI_STAGE` alert lists them. Example: an IDS scan, then brute force, then credential stuffing from one address.
-- **Live Isolation Forest:** once at least `ML_MIN_EVENTS` (200) events with a known user exist, the anomaly model trains in the background on the latest 1,500 and retrains every 30 minutes. Logins, video views and downloads, and permission denials are then scored against the user's own baseline (usual hours, devices, IPs and video rate). Unusual behaviour raises an `ML_ANOMALY` alert. `GET /api/v1/ml/status` shows whether it is trained; `POST /api/v1/ml/train` trains immediately. Set `ML_ENABLED=false` to turn it off.
+- **Live Isolation Forest:** at startup the backend loads the model pretrained on the synthetic dataset (or trains it, see *Train and evaluate the anomaly model*). Logins, video views and downloads, and permission denials are scored against the user's own baseline (usual hours, days, devices, IPs and video rate); unusual behaviour raises an `ML_ANOMALY` alert. A real user the model has not learned is scored once they have `ML_MIN_USER_EVENTS` (20) events in the last 30 days. Once `ML_MIN_EVENTS` (200) real events with a user exist, the model is refitted on the synthetic activity plus the latest 1,500 real events, and again every 30 minutes. The **ML anomaly model** panel on the Cyber page (or `GET /api/v1/ml/status`) shows its state and evaluation; `POST /api/v1/ml/train` refits immediately. `ML_PRETRAINED=false` skips the synthetic model; `ML_ENABLED=false` turns ML scoring off.
 
 ## Response actions
 

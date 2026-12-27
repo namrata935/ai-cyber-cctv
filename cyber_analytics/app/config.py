@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     ml_min_events: int = 200  # events with a user before the model is trained
     ml_training_events: int = 1500
     ml_refit_minutes: int = 30
+    ml_pretrained: bool = True  # start from the model pretrained on the synthetic dataset (app/ml/pretrain.py)
+    ml_min_user_events: int = 20  # a user the model has not learned is scored once they have this many events
 
     # Response actions (Phase 6). Automatic block/lock are opt-in.
     response_auto_enabled: bool = True

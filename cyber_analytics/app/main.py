@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import insecure_default_secrets, settings
 from app.database import SessionLocal, engine
 from app.middleware import SecurityEventMiddleware
+from app.ml.live import live_scorer
 from app.models import Base
 from app.camera_health import StaleCameraScanner
 from app.routers import alerts, cameras, correlation, events, graph, ml, network, response, vms_hooks
@@ -38,6 +39,8 @@ async def lifespan(app: FastAPI):
             seed_correlation_if_empty(db)
         finally:
             db.close()
+    if settings.ml_enabled and settings.ml_pretrained:
+        live_scorer.start_pretraining()  # background: load or train the synthetic-data model
     scanner = None
     if settings.camera_scanner_enabled:
         scanner = StaleCameraScanner(settings.camera_scan_interval_seconds)

@@ -8,9 +8,10 @@ Features:
 
 from __future__ import annotations
 
+import bisect
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Sequence
 
 import numpy as np
@@ -18,6 +19,7 @@ from sklearn.ensemble import IsolationForest
 
 from app.detection.rules import Alert, Severity
 from app.ml.features import (
+    _norm_ts,
     FEATURE_NAMES,
     UserBaseline,
     build_user_baseline,
@@ -48,6 +50,18 @@ class AnomalyDetectionResult:
             "user_id": self.user_id,
             "timestamp": self.timestamp.isoformat(),
         }
+
+
+def _hours_range(hours: set[int], min_hour: int, max_hour: int) -> str:
+    """Usual working hours as a range; wraps past midnight for night shifts (22:00-05:00)."""
+    if not hours:
+        return f"{min_hour:02d}:00-{max_hour:02d}:00"
+    hs = sorted(hours)
+    # The range starts right after the longest gap between active hours (circularly).
+    gaps = [((hs[(i + 1) % len(hs)] - h) % 24 or 24, i) for i, h in enumerate(hs)]
+    _, i = max(gaps)
+    start, end = hs[(i + 1) % len(hs)], hs[i]
+    return f"{start:02d}:00-{(end + 1) % 24:02d}:00"
 
 
 class MLAnomalyDetector:
@@ -84,13 +98,26 @@ class MLAnomalyDetector:
         for u in users:
             self.baselines[u] = build_user_baseline(u, events)
 
-        # 2. Extract feature matrix
+        # 2. Extract feature matrix. With the user's baseline supplying every known
+        # device and IP, the features only need the user's previous 60 minutes, so
+        # pass just that window (same result, without a quadratic scan).
+        by_user: dict[str, list[SecurityEvent]] = {}
+        for e in events:
+            if e.user_id:
+                by_user.setdefault(e.user_id, []).append(e)
+        times: dict[str, list[datetime]] = {}
+        for u, evs in by_user.items():
+            evs.sort(key=lambda ev: _norm_ts(ev.timestamp))
+            times[u] = [_norm_ts(ev.timestamp) for ev in evs]
         X_rows: list[list[float]] = []
         for e in events:
             if not e.user_id:
                 continue
             b = self.baselines.get(e.user_id)
-            feats = extract_features_from_event(e, history=events, baseline=b)
+            ts, user_times = _norm_ts(e.timestamp), times[e.user_id]
+            lo = bisect.bisect_left(user_times, ts - timedelta(minutes=60))
+            hi = bisect.bisect_left(user_times, ts)
+            feats = extract_features_from_event(e, history=by_user[e.user_id][lo:hi], baseline=b)
             X_rows.append([feats[name] for name in FEATURE_NAMES])
 
         if len(X_rows) >= 5:
@@ -120,6 +147,15 @@ class MLAnomalyDetector:
         dec = float(self.model.decision_function(arr)[0])
         score = 1.0 / (1.0 + math.exp(dec * 18.0))
         return float(np.clip(score, 0.0, 1.0))
+
+    def score_matrix(self, rows: Sequence[Sequence[float]]) -> list[float]:
+        """``score_vector`` for many feature rows in one call (much faster than one by one)."""
+        if not rows:
+            return []
+        if not self.is_fitted:
+            return [0.1] * len(rows)
+        dec = self.model.decision_function(np.array(rows, dtype=np.float64))
+        return [float(np.clip(1.0 / (1.0 + math.exp(d * 18.0)), 0.0, 1.0)) for d in dec]
 
     def explain(
         self,
@@ -151,7 +187,7 @@ class MLAnomalyDetector:
         if baseline:
             # Check 1: Unusual hour
             if baseline.is_hour_unusual(hour_int):
-                active_h_str = f"{baseline.min_hour:02d}:00-{baseline.max_hour:02d}:00"
+                active_h_str = _hours_range(baseline.active_hours, baseline.min_hour, baseline.max_hour)
                 reasons.append(f"Login at {time_str}, user normally active {active_h_str}")
 
             # Check 2: Unusual day
@@ -208,15 +244,24 @@ class MLAnomalyDetector:
         self,
         event: SecurityEvent,
         history: Sequence[SecurityEvent] = (),
+        baseline: UserBaseline | None = None,
+        ml_score: float | None = None,
     ) -> AnomalyDetectionResult:
-        """Run ML anomaly detection for a single event."""
+        """Run ML anomaly detection for a single event.
+
+        ``baseline`` overrides the user's baseline learned at fit time (the live
+        scorer builds one from the database for users the model never saw).
+        ``ml_score`` is the Isolation Forest score if already computed in a batch
+        (see ``score_matrix``).
+        """
         user_id = event.user_id or event.username_attempted or "unknown"
-        baseline = self.baselines.get(user_id)
+        baseline = baseline or self.baselines.get(user_id)
 
         feats = extract_features_from_event(event, history=history, baseline=baseline)
         feat_vector = [feats[name] for name in FEATURE_NAMES]
 
-        ml_score = self.score_vector(feat_vector)
+        if ml_score is None:
+            ml_score = self.score_vector(feat_vector)
         reasons = self.explain(feats, baseline, event)
 
         is_new_dev = (
@@ -292,9 +337,10 @@ class MLAnomalyDetector:
         self,
         event: SecurityEvent,
         history: Sequence[SecurityEvent] = (),
+        baseline: UserBaseline | None = None,
     ) -> Alert | None:
         """Return an Alert object if the event is detected as an ML anomaly."""
-        res = self.detect(event, history=history)
+        res = self.detect(event, history=history, baseline=baseline)
         if not res.is_anomaly:
             return None
 

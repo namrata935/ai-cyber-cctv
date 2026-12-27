@@ -65,6 +65,7 @@ import { CyberAlertsFeed } from "@/components/vms/CyberAlertsFeed";
 import { IdentityGraphVisualizer } from "@/components/vms/IdentityGraphVisualizer";
 import { CameraCyberHealthView } from "@/components/vms/CameraCyberHealth";
 import { ResponseActionsPanel } from "@/components/vms/ResponseActions";
+import { MlModelCard } from "@/components/vms/MlModelCard";
 
 export const Route = createFileRoute("/cyber")({
   head: pageHead(
@@ -480,6 +481,10 @@ function Cyber() {
 
           <Panel title="Response actions">
             <ResponseActionsPanel refreshKey={alerts.length} />
+          </Panel>
+
+          <Panel title="ML anomaly model">
+            <MlModelCard />
           </Panel>
         </div>
       )}

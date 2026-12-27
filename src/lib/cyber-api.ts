@@ -1072,3 +1072,37 @@ export const fetchBlocklist = () => getJson<BlockedAddress[]>(`/response/blockli
 export const removeBlock = (blockId: string) =>
   sendJson<ResponseActionRecord>(`/response/blocklist/${encodeURIComponent(blockId)}`, "DELETE");
 export const fetchResponseConfig = () => getJson<ResponseConfig>(`/response/config`);
+
+// ============================================================================
+// ML ANOMALY MODEL STATUS
+// ============================================================================
+
+export interface MlMetrics {
+  precision: number;
+  recall: number;
+  f1: number;
+  accuracy: number;
+  false_positive_rate: number;
+  confusion_matrix: { tp: number; fp: number; fn: number; tn: number };
+  per_attack_type: Record<string, { detected: number; total: number }>;
+}
+
+export interface MlStatus {
+  available: boolean;
+  enabled: boolean;
+  trained: boolean;
+  state: "ready" | "pretraining" | "learning";
+  source: "synthetic" | "synthetic+live" | "live" | null;
+  trained_on_events: number;
+  trained_at: string | null;
+  min_events: number;
+  min_user_events: number;
+  evaluation: {
+    dataset: { source: string; days: number; users: string[]; normal_events: number; attack_events: number };
+    split: { train_days: number; test_days: number; train_events: number; test_events: number; test_attacks: number };
+    model: { algorithm: string; features: string[]; n_estimators: number; score_threshold: number };
+    metrics: MlMetrics;
+  } | null;
+}
+
+export const fetchMlStatus = () => getJson<MlStatus>(`/ml/status`);

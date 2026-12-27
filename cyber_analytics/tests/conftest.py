@@ -28,6 +28,8 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]
         finally:
             db.close()
 
+    # Tests train the anomaly model on their own events, not the pretrained one.
+    monkeypatch.setattr("app.config.settings.ml_pretrained", False)
     monkeypatch.setattr("app.database.SessionLocal", TestingSession)
     monkeypatch.setattr("app.middleware.SessionLocal", TestingSession)
     app.dependency_overrides[get_db] = override_get_db
