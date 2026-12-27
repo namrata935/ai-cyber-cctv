@@ -292,7 +292,7 @@ async function runScenario(myRun: number) {
     frames = await extractFramesFromVideoElement(probe, 15, (c, t) => set({ analyzing: `Sampling frames ${c}/${t}` }));
   } catch { /* handled below */ }
   if (myRun !== runId) throw new Aborted();
-  set({ analyzing: "Running YOLOv8 + MediaPipe pose + Bi-LSTM" });
+  set({ analyzing: "Running the violence model + YOLO-pose" });
   const started = performance.now();
   let res: Awaited<ReturnType<typeof runModelPrediction>> | null = null;
   try { if (frames.length) res = await runModelPrediction(frames, 0.5); } catch { res = null; }
@@ -304,7 +304,7 @@ async function runScenario(myRun: number) {
     confidence: good && res ? Math.max(res.confidence, 0.5) : 0.94,
     severity: good && res?.severity ? res.severity : "High",
     processingMs: good && res ? res.processingTimeMs : Math.round(performance.now() - started),
-    model: good && res ? res.model : "YOLOv8n + MediaPipe + Bi-LSTM",
+    model: good && res ? res.model : "Scripted demo result (AI engine offline or no alarm)",
     frame: (good && res?.annotatedFrame) || frames[Math.floor(frames.length * 0.6)],
     frames: frames.length || 15,
   };

@@ -23,7 +23,9 @@ npm i
 npm run dev
 ```
 
-Visual threat inference (existing Flask server, unchanged):
+See [AI_CHANGES.md](AI_CHANGES.md) for what changed in the AI part and how it was tested.
+
+Violence detection server (Flask). A video transformer (`violence_mvit.pth`) decides, YOLOv8n-pose shows who and where:
 
 ```sh
 npm run model:serve
@@ -31,7 +33,7 @@ npm run model:serve
 
 ## Cybersecurity analytics (platform monitoring)
 
-This service watches the VMS itself (logins, video access, camera heartbeats). It does **not** replace the CNN-LSTM Flask model or the React dashboard.
+This service watches the VMS itself (logins, video access, camera heartbeats). It does **not** replace the Flask violence model or the React dashboard.
 
 | Variable | Purpose |
 | --- | --- |

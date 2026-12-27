@@ -1,487 +1,305 @@
-import os
-import io
-import time
 import base64
-import hashlib
 import logging
-from typing import List, Dict, Any, Optional, Tuple
-import numpy as np
-from scipy.optimize import linear_sum_assignment
-from PIL import Image
-import cv2
+import os
+import threading
+import time
+from typing import Any, Dict, List
 
-from ai_engine.models.yolo_detector import YOLODetector
-from ai_engine.models.pose_estimator import PoseEstimator
-from ai_engine.models.tracker import ByteTracker
-from ai_engine.inference.incident_detector import IncidentDetector
+import cv2
+import numpy as np
+
 from ai_engine.inference.fall_detector import SmartFallDetector
-from ai_engine.inference.theft_detector import SmartTheftDetector
+from ai_engine.inference.incident_detector import IncidentDetector
+from ai_engine.inference.scene_evidence import describe_scene
 from ai_engine.inference.severity_scorer import score_severity
+from ai_engine.inference.theft_detector import SmartTheftDetector
+from ai_engine.models.person_pose import PersonPoseDetector, draw_people
+from ai_engine.models.violence_classifier import N_FRAMES, ViolenceClassifier
+from ai_engine.models.yolo_detector import YOLODetector
 from ai_engine.utils.frame_validator import FrameValidator
 
 logger = logging.getLogger(__name__)
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WINDOW_SECONDS = 5.0     # the model is most accurate on 5 s windows (92% vs 89% at 2 s on RWF-2000)
+MAX_VIDEO_SECONDS = 600
+# Other COCO classes only add clutter (a lift door is often labelled "refrigerator")
+RELEVANT_OBJECTS = {"backpack", "handbag", "suitcase", "laptop", "cell phone", "knife", "baseball bat"}
+REVIEW_MARGIN = 0.2      # scores this close below the threshold are marked "needs review"
+
+
+class ModelUnavailable(RuntimeError):
+    """The violence model is not loaded, so no verdict can be given."""
+
+
 class CCTVThreatEngine:
     """
-    Unified AI Surveillance Engine combining:
-    1. YOLOv8 object detection & ByteTracker
-    2. MediaPipe Pose estimation & skeleton rendering
-    3. Context-aware Incident Detectors (Fall, Theft, Violence, Intrusion)
-    4. Multi-factor Severity Risk Scorer
-    5. Keras TimeDistributed+LSTM deep violence sequence model
+    The video transformer alone decides whether a clip is violent.
+    YOLO-pose adds who and where (people, skeletons, key frame) and feeds the fall detector.
+    Every public method takes the lock: Flask is threaded and the models and trackers are shared.
     """
 
-    def __init__(self, keras_model_path: str = None, yolo_model_path: str = "yolov8n.pt"):
+    def __init__(self, violence_weights: str = None, yolo_model_path: str = "yolov8n.pt", pose_model_path: str = "yolov8n-pose.pt"):
+        self.lock = threading.RLock()
         self.frame_count = 0
         self.validator = FrameValidator()
-
-        # 1. Initialize YOLOv8 Detector
-        logger.info("[*] Initializing YOLOv8 detector...")
-        try:
-            self.yolo = YOLODetector(yolo_model_path)
-        except Exception as e:
-            logger.error(f"[!] Failed to initialize YOLO: {e}")
-            self.yolo = None
-
-        # 2. Initialize MediaPipe Pose Estimator
-        logger.info("[*] Initializing MediaPipe Pose estimator...")
-        try:
-            self.pose_estimator = PoseEstimator(use_mediapipe=True)
-        except Exception as e:
-            logger.error(f"[!] Failed to initialize PoseEstimator: {e}")
-            self.pose_estimator = None
-
-        # 3. Object & Person Tracker
-        self.tracker = ByteTracker(max_age=20, min_hits=2)
-
-        # 4. Incident Detectors
+        self.violence_model = self._load("violence model", lambda: ViolenceClassifier(violence_weights or os.path.join(ROOT, "violence_mvit.pth")))
+        self.pose_model = self._load("YOLO-pose", lambda: PersonPoseDetector(pose_model_path))
+        self.yolo = self._load("YOLO objects", lambda: YOLODetector(yolo_model_path))
+        # state for the live view only; clips always get fresh detectors
         self.incident_detector = IncidentDetector(camera_id="cam_main")
         self.fall_detector = SmartFallDetector(camera_id="cam_main")
         self.theft_detector = SmartTheftDetector(camera_id="cam_main")
 
-        # 5. Keras LSTM Sequence Model
-        self.keras_model = None
-        self.keras_model_path = keras_model_path
-        if keras_model_path and os.path.exists(keras_model_path):
-            self._load_keras_model(keras_model_path)
-
-        logger.info("✅ CCTV Threat Engine initialized successfully!")
-
-    def _load_keras_model(self, model_path: str):
+    @staticmethod
+    def _load(name, make):
         try:
-            import keras
-            logger.info(f"[*] Loading Keras LSTM model from {model_path}...")
-            self.keras_model = keras.models.load_model(model_path)
-            # Warm up
-            dummy = np.zeros((1, 15, 128, 128, 3), dtype=np.float32)
-            _ = self.keras_model.predict(dummy, verbose=0)
-            logger.info("✅ Keras sequence model loaded and warmed up.")
+            model = make()
+            logger.info("[+] %s ready", name)
+            return model
         except Exception as e:
-            logger.error(f"[!] Error loading Keras model: {e}")
-            self.keras_model = None
+            logger.error("[!] %s failed to load: %s", name, e)
+            return None
 
-    def analyze_frame(
-        self,
-        frame: np.ndarray,
-        return_annotated: bool = True,
-        conf_threshold: float = 0.35
-    ) -> Dict[str, Any]:
-        """
-        Analyze a single frame with YOLO, MediaPipe Pose, and incident detectors.
-        """
-        t_start = time.time()
-        self.frame_count += 1
-        now = time.time()
+    def reset(self):
+        with self.lock:
+            self.incident_detector.reset()
+            self.fall_detector.reset()
+            self.theft_detector.reset()
+            self.frame_count = 0
 
-        # Validate
-        is_valid, msg, _ = self.validator.validate_frame(frame, self.frame_count)
-        if not is_valid:
-            proc_ms = round((time.time() - t_start) * 1000)
-            return {
-                "status": "warning",
-                "message": msg,
-                "objects": [],
-                "poses": [],
-                "incidents": [],
-                "processingTimeMs": proc_ms,
-                "hasIncident": False,
-                "annotatedFrame": None
-            }
+    # ---- clips ---------------------------------------------------------------------
 
-        # 1. Object Detection
-        detections = []
-        if self.yolo:
-            detections = self.yolo.predict(frame, conf=conf_threshold)
+    def analyze_sequence(self, frames: List[np.ndarray], threshold: float = 0.5, return_annotated: bool = True, score: float = None) -> Dict[str, Any]:
+        """RGB frames spanning a few seconds -> verdict, key frame and the people involved."""
+        t0 = time.time()
+        if self.violence_model is None:
+            raise ModelUnavailable("The violence model (violence_mvit.pth) is not loaded.")
+        frames = [f for f in frames if self.validator.validate_frame(f)[0]]
+        if not frames:
+            raise ValueError("Every frame is black or unreadable, so there is nothing to analyse.")
 
-        # 2. Tracking
-        tracked_objects = self.tracker.update(detections) if detections else []
+        with self.lock:
+            if score is None:
+                score = self.violence_model.predict(frames)
+            people = self.pose_model.detect(frames) if self.pose_model else [[] for _ in frames]
+            scene = describe_scene(people)
+            key = scene["keyFrame"]
+            objects = self._objects(frames[key], people[key])
 
-        # 3. Pose Estimation
-        poses = []
-        if self.pose_estimator:
-            poses = self.pose_estimator.estimate(frame)
-
-        # 4. Incident Detection
+        violent = score >= threshold
+        level = "threat" if violent else "review" if score >= threshold - REVIEW_MARGIN else "clear"
         incidents = []
-        if self.incident_detector:
-            incidents += self.incident_detector.analyze_frame(
-                detections=detections,
-                poses=poses,
-                frame=frame,
-                frame_number=self.frame_count,
-                current_time=now
-            )
+        if violent:
+            incidents.append({
+                "type": "violence_detected",
+                "severity": "Critical" if score >= 0.9 else "High" if score >= 0.7 else "Medium",
+                "severityScore": round(score * 100),
+                "confidence": round(score, 4),
+                "source": "model",
+                "description": self._describe(scene),
+                "bbox": self._union([people[key][i]["bbox"] for i in scene["involved"]]),
+            })
+        fall = self._find_fall(frames, people)
+        if fall:
+            incidents.append(fall)
+            level = "threat"
 
-        if self.fall_detector:
-            incidents += self.fall_detector.analyze_fall(
-                detections=detections,
-                frame=frame,
-                frame_number=self.frame_count,
-                current_time=now
-            )
-
-        if self.theft_detector:
-            incidents += self.theft_detector.analyze_theft(
-                detections=detections,
-                frame=frame,
-                frame_number=self.frame_count,
-                current_time=now
-            )
-
-        # Score severity for each incident
+        now = time.time()
         for inc in incidents:
-            scored = score_severity(inc, {"num_actors": len(poses)})
-            inc["severityScore"] = scored["score"]
-            inc["severity"] = scored["label"].capitalize()
-
-        # Deduplicate incidents by type within the current frame
-        seen_types = set()
-        unique_incidents = []
-        for inc in incidents:
-            if inc["type"] not in seen_types:
-                seen_types.add(inc["type"])
-                unique_incidents.append(inc)
-
-        # 5. Render Visualization if requested
-        annotated_b64 = None
+            inc.update(camera_id="cam_main", timestamp=now)
+        top = max(incidents, key=lambda i: i["severityScore"], default=None)
+        annotated = None
         if return_annotated:
-            annotated_frame = self.render_overlay(frame, detections, poses, unique_incidents)
-            annotated_b64 = self._frame_to_base64(annotated_frame)
-
-        proc_ms = round((time.time() - t_start) * 1000)
-
+            img = frames[key].copy()
+            draw_people(img, people[key], set(scene["involved"]) if violent else set())
+            self._draw_objects(img, objects)
+            annotated = self._to_data_url(img)
         return {
             "status": "success",
-            "frameNumber": self.frame_count,
-            "processingTimeMs": proc_ms,
-            "objectsCount": len(detections),
-            "objects": detections,
-            "trackedCount": len(tracked_objects),
-            "posesCount": len(poses),
-            "poses": poses,
-            "incidents": unique_incidents,
-            "hasIncident": len(unique_incidents) > 0,
-            "annotatedFrame": annotated_b64
+            "isThreat": bool(incidents),
+            "level": level,
+            "label": "THREAT DETECTED" if incidents else "NEEDS REVIEW" if level == "review" else "NORMAL / SECURE",
+            "threatType": top["description"] if top else "Close to the alarm threshold. Worth a look by an operator." if level == "review" else "No violence detected",
+            "rawScore": round(score, 4),
+            "confidence": round(score if violent else 1 - score, 4),
+            "threshold": threshold,
+            "severity": top["severity"] if top else "Low",
+            "maxSeverityScore": top["severityScore"] if top else 0,
+            "incidents": incidents,
+            "incidentsCount": len(incidents),
+            "evidence": {**{k: scene[k] for k in ("keyFrame", "peopleMax", "closeContactFrames", "peakArmMotion")}, "peopleInvolved": len(scene["involved"]) if violent else 0},
+            "objects": objects,
+            "poses": people[key],
+            "annotatedFrame": annotated,
+            "framesProcessed": len(frames),
+            "processingTimeMs": round((time.time() - t0) * 1000),
         }
+
+    def analyze_video(self, path: str, threshold: float = 0.5) -> Dict[str, Any]:
+        """Slides a 5 s window over a whole recording, then examines the most suspicious one in detail."""
+        t0 = time.time()
+        if self.violence_model is None:
+            raise ModelUnavailable("The violence model (violence_mvit.pth) is not loaded.")
+        thumbs, times, duration, truncated = self._read_thumbs(path)
+        if not thumbs:
+            raise ValueError("This video could not be read. Try an MP4 (H.264) file.")
+
+        starts = list(range(0, max(1, len(thumbs) - N_FRAMES + 1), N_FRAMES // 2))
+        if len(thumbs) > N_FRAMES and starts[-1] + N_FRAMES < len(thumbs):
+            starts.append(len(thumbs) - N_FRAMES)
+        clips = np.stack([self.violence_model.sample(thumbs[s:s + N_FRAMES]) for s in starts])
+        with self.lock:
+            scores = self.violence_model.score_clips(clips)
+        windows = [{"start": round(times[s], 2), "end": round(times[min(s + N_FRAMES, len(times)) - 1], 2), "score": round(p, 4)} for s, p in zip(starts, scores)]
+
+        peak = int(np.argmax(scores))
+        frames = self._read_window(path, windows[peak]["start"], windows[peak]["end"])
+        result = self.analyze_sequence(frames or thumbs[starts[peak]:starts[peak] + N_FRAMES], threshold, score=scores[peak])
+        segments = []
+        for w in windows:
+            if w["score"] < threshold:
+                continue
+            if segments and w["start"] <= segments[-1]["end"]:
+                segments[-1].update(end=w["end"], score=max(segments[-1]["score"], w["score"]))
+            else:
+                segments.append(dict(w))
+        result.update(
+            timeline=windows, segments=segments, peakWindow=windows[peak], durationSeconds=round(duration, 2), truncated=truncated,
+            framesProcessed=len(thumbs), processingTimeMs=round((time.time() - t0) * 1000),
+        )
+        return result
 
     @staticmethod
-    def _match_boxes(prev_boxes: List[List[float]], curr_boxes: List[List[float]], max_dist: float = 200.0) -> List[Tuple[List[float], List[float]]]:
-        """Globally associates person detections between adjacent frames using optimal bipartite matching."""
-        if not prev_boxes or not curr_boxes:
-            return []
-        p_ctrs = np.array([[(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0] for b in prev_boxes])
-        c_ctrs = np.array([[(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0] for b in curr_boxes])
-        dists = np.linalg.norm(p_ctrs[:, None, :] - c_ctrs[None, :, :], axis=2)
-        row_ind, col_ind = linear_sum_assignment(dists)
-        pairs = []
-        for r, c in zip(row_ind, col_ind):
-            if dists[r, c] <= max_dist:
-                pairs.append((prev_boxes[r], curr_boxes[c]))
-        return pairs
+    def _iter_frames(path):
+        """Yields (seconds, read function). Uses container timestamps because browser WebM files report a wrong fps."""
+        cap = cv2.VideoCapture(path)
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        fps = fps if 1 <= fps <= 240 else 30.0
+        i, last = 0, -1.0
+        try:
+            while cap.grab():
+                t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                if t <= last:
+                    t = i / fps if i / fps > last else last + 1 / fps
+                yield t, cap.retrieve
+                i, last = i + 1, t
+        finally:
+            cap.release()
 
-    def analyze_sequence(
-        self,
-        frames: List[np.ndarray],
-        threshold: float = 0.5,
-        return_annotated: bool = True
-    ) -> Dict[str, Any]:
-        """
-        Analyze a sequence of frames (e.g. 15 frames from webcam or uploaded video):
-        Runs Keras MobileNetV2+LSTM sequence model AND runs YOLO/MediaPipe incident detection
-        across the sequence.
-        """
-        t_start = time.time()
-        n = len(frames)
-        if n == 0:
-            return {"status": "error", "message": "No frames provided"}
+    def _read_thumbs(self, path):
+        cap = cv2.VideoCapture(path)
+        fps, count = cap.get(cv2.CAP_PROP_FPS), cap.get(cv2.CAP_PROP_FRAME_COUNT)
+        cap.release()
+        length = count / fps if fps and 1 <= fps <= 240 and count > 0 else None
+        step = min(WINDOW_SECONDS / (N_FRAMES - 1), length / N_FRAMES) if length else WINDOW_SECONDS / (N_FRAMES - 1)
+        thumbs, times, due, t = [], [], 0.0, 0.0
+        for t, retrieve in self._iter_frames(path):
+            if t > MAX_VIDEO_SECONDS:
+                return thumbs, times, length or t, True
+            if t + 1e-6 >= due:
+                ok, f = retrieve()
+                if ok:
+                    thumbs.append(cv2.cvtColor(cv2.resize(f, (224, 224), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB))
+                    times.append(t)
+                due = max(due + step, t)
+        return thumbs, times, length or t, False
 
-        # 1. Keras LSTM Sequence Classification
-        keras_result = None
-        if self.keras_model:
-            try:
-                # Sample 15 frames and preprocess for MobileNetV2 (128x128, [-1, 1])
-                indices = np.linspace(0, n - 1, 15).round().astype(int)
-                sampled_for_keras = []
-                for i in indices:
-                    f = frames[i]
-                    # Resize to 128x128 (frames are RGB numpy arrays)
-                    img = Image.fromarray(f) if isinstance(f, np.ndarray) else f
-                    img = img.resize((128, 128), Image.Resampling.BILINEAR)
-                    arr = (np.array(img, dtype=np.float32) / 127.5) - 1.0
-                    sampled_for_keras.append(arr)
+    def _read_window(self, path, start, end):
+        targets, out = list(np.linspace(start, end, N_FRAMES)), []
+        for t, retrieve in self._iter_frames(path):
+            if not targets:
+                break
+            if t + 1e-6 >= targets[0]:
+                ok, f = retrieve()
+                if ok:
+                    h, w = f.shape[:2]
+                    k = min(1.0, 640 / max(h, w))
+                    out.append(cv2.cvtColor(cv2.resize(f, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB))
+                targets.pop(0)
+        return out
 
-                tensor = np.expand_dims(np.stack(sampled_for_keras, axis=0), axis=0)
-                pred = self.keras_model.predict(tensor, verbose=0)
-                raw_score = float(pred[0][0])
-                is_threat = raw_score >= threshold
-                confidence = raw_score if is_threat else (1.0 - raw_score)
+    # ---- live view -----------------------------------------------------------------
 
-                keras_result = {
-                    "isThreat": is_threat,
-                    "label": "THREAT DETECTED" if is_threat else "NORMAL / SECURE",
-                    "threatType": "Physical Violence / Altercation Sequence" if is_threat else "None",
-                    "confidence": round(confidence, 4),
-                    "rawScore": round(raw_score, 4),
-                    "threshold": threshold,
-                    "model": "cctvmodel.keras"
-                }
-            except Exception as e:
-                logger.error(f"Keras prediction error: {e}")
-
-        # 2. Frame-by-frame analysis with YOLO + MediaPipe + Incident detection
-        all_incidents = []
-        last_analysis = None
-        max_people = 0
-        has_violent_motion = False
-        frame_person_boxes = []
-
-        for i, frame in enumerate(frames):
-            analysis = self.analyze_frame(frame, return_annotated=(i == n - 1 and return_annotated))
-            last_analysis = analysis
-            p_boxes = [d["bbox"] for d in analysis.get("objects", []) if d.get("class_name") == "person"]
-            frame_person_boxes.append(p_boxes)
-            p_count = len(p_boxes)
-            max_people = max(max_people, p_count, len(analysis.get("poses", [])))
-            for inc in analysis.get("incidents", []):
-                all_incidents.append(inc)
-                if inc.get("type") in ("attack_detected", "violence_detected", "fall_detected"):
-                    has_violent_motion = True
-
-        # Check for high-velocity physical struggle / entanglement between multiple persons
-        # (detects tussling/brawling even if skeletal pose estimation is partially occluded)
-        if max_people >= 2 and not has_violent_motion and len(frame_person_boxes) >= 2:
-            close_struggle_frames = 0
-            for i in range(1, len(frame_person_boxes)):
-                prev_boxes = frame_person_boxes[i - 1]
-                curr_boxes = frame_person_boxes[i]
-                if len(prev_boxes) >= 2 and len(curr_boxes) >= 2:
-                    matched = self._match_boxes(prev_boxes, curr_boxes)
-                    if len(matched) >= 2:
-                        frame_has_struggle = False
-                        for m_idx in range(len(matched)):
-                            for n_idx in range(m_idx + 1, len(matched)):
-                                p0, c0 = matched[m_idx]
-                                p1, c1 = matched[n_idx]
-
-                                c0_ctr = ((c0[0] + c0[2]) / 2.0, (c0[1] + c0[3]) / 2.0)
-                                c1_ctr = ((c1[0] + c1[2]) / 2.0, (c1[1] + c1[3]) / 2.0)
-                                p0_ctr = ((p0[0] + p0[2]) / 2.0, (p0[1] + p0[3]) / 2.0)
-                                p1_ctr = ((p1[0] + p1[2]) / 2.0, (p1[1] + p1[3]) / 2.0)
-
-                                curr_dist = float(np.sqrt((c0_ctr[0] - c1_ctr[0]) ** 2 + (c0_ctr[1] - c1_ctr[1]) ** 2))
-                                prev_dist = float(np.sqrt((p0_ctr[0] - p1_ctr[0]) ** 2 + (p0_ctr[1] - p1_ctr[1]) ** 2))
-                                dist_change = abs(curr_dist - prev_dist)
-
-                                v0 = (c0_ctr[0] - p0_ctr[0], c0_ctr[1] - p0_ctr[1])
-                                v1 = (c1_ctr[0] - p1_ctr[0], c1_ctr[1] - p1_ctr[1])
-                                mag0 = float(np.sqrt(v0[0] ** 2 + v0[1] ** 2))
-                                mag1 = float(np.sqrt(v1[0] ** 2 + v1[1] ** 2))
-                                rel_speed = float(np.sqrt((v0[0] - v1[0]) ** 2 + (v0[1] - v1[1]) ** 2))
-
-                                dot = v0[0] * v1[0] + v0[1] * v1[1]
-                                cos_sim = dot / (mag0 * mag1) if (mag0 > 2.0 and mag1 > 2.0) else 0.0
-
-                                # Peaceful companions: walking/moving in parallel lockstep with steady distance
-                                is_parallel_peaceful = (cos_sim > 0.5 and dist_change < 18.0 and rel_speed < 22.0)
-
-                                # Physical struggle: close contact with opposing/divergent velocity or rapid distance collapse
-                                is_active_struggle = (
-                                    curr_dist < 80
-                                    and not is_parallel_peaceful
-                                    and (cos_sim < 0.4)
-                                    and (rel_speed > 30.0 or dist_change > 24.0 or ((mag0 + mag1) > 40.0 and cos_sim < 0.0))
-                                )
-                                if is_active_struggle:
-                                    frame_has_struggle = True
-                                    break
-                            if frame_has_struggle:
-                                break
-                        if frame_has_struggle:
-                            close_struggle_frames += 1
-
-            if close_struggle_frames >= 2:
-                has_violent_motion = True
-                all_incidents.append({
-                    "type": "violence_detected",
-                    "severity": "High",
-                    "severityScore": 86,
-                    "confidence": 0.85,
-                    "description": "High-velocity physical struggle / altercation detected between subjects.",
-                    "camera_id": "cam_main",
-                    "timestamp": time.time(),
-                })
-
-        # Multi-Modal Gating:
-        # A deep learning sequence model (e.g. trained on UCF-Crime) often flags high anomaly scores
-        # due to camera noise, indoor lighting, or scene background memorization (such as convenience store
-        # aisles, merchandise shelving, and fluorescent reflections).
-        # Interpersonal violence and physical altercations require verified kinematic indicators
-        # (rapid strikes, falls, physical struggle, aggressive contact) or confirmed security incidents.
-        # Solitary or multiple peaceful subjects (pedestrians, shoppers, coworkers) exhibiting nominal
-        # kinematics without physical struggle/altercation do not constitute violence.
-        if keras_result and keras_result["isThreat"]:
-            if not has_violent_motion:
-                reason = "Normal Pedestrian Activity" if max_people <= 1 else "Normal Activity / Peaceful Pedestrians"
-                logger.info(f"[AI Gate] Suppressing false violence alarm: {reason} with nominal kinematics.")
-                keras_result["isThreat"] = False
-                keras_result["label"] = "NORMAL / SECURE"
-                keras_result["threatType"] = reason
-                # Multi-modal verification confidence that this sequence is nominal and secure
-                keras_result["confidence"] = 0.95
-
-        # Merge incidents
-        seen_types = set()
-        unique_incidents = []
-        for inc in all_incidents:
-            if inc["type"] not in seen_types:
-                seen_types.add(inc["type"])
-                unique_incidents.append(inc)
-
-        # If Keras model classified verified violence, ensure it is in the incidents list
-        if keras_result and keras_result["isThreat"]:
-            if not any(i["type"] == "violence_detected" for i in unique_incidents):
-                unique_incidents.append({
-                    "type": "violence_detected",
-                    "severity": "Critical" if keras_result["rawScore"] > 0.75 else "High",
-                    "severityScore": int(keras_result["rawScore"] * 100),
-                    "confidence": keras_result["confidence"],
-                    "description": "Deep learning LSTM model detected physical violence / aggressive altercation pattern in video sequence.",
-                    "camera_id": "cam_main",
-                    "timestamp": time.time(),
-                })
-
-        # Calculate max severity score
-        max_severity_score = 0
-        overall_severity = "Low"
-        for inc in unique_incidents:
-            score = inc.get("severityScore", 0)
-            if score > max_severity_score:
-                max_severity_score = score
-                overall_severity = inc.get("severity", "Medium")
-
-        proc_ms = round((time.time() - t_start) * 1000)
-
-        # Base verdict: Only flag threat if verified high/medium incidents meet the confidence threshold
-        # or confirmed Keras multi-modal violence
-        confirmed_incidents = [
-            inc for inc in unique_incidents
-            if inc.get("confidence", 0.0) >= threshold and inc.get("severity", "Low") in ("Critical", "High", "Medium")
-        ]
-
-        # Forensic Chain of Custody: generate SHA-256 evidence fingerprint & edge seal for each incident
-        for inc in confirmed_incidents:
-            payload_str = f"{inc.get('type')}|{inc.get('camera_id')}|{inc.get('timestamp')}|{inc.get('severity')}|{inc.get('description')}"
-            digest = hashlib.sha256(payload_str.encode("utf-8")).hexdigest()
-            inc["evidence_sha256"] = digest
-            inc["crypto_seal"] = f"ED25519-SEAL-{digest[:16]}...{digest[-8:]}"
-
-        overall_threat = len(confirmed_incidents) > 0 or (keras_result is not None and keras_result["isThreat"])
-
-        threat_label = "THREAT DETECTED" if overall_threat else "NORMAL / SECURE"
-        threat_type = (
-            confirmed_incidents[0]["description"] if confirmed_incidents else (
-                keras_result.get("threatType", "Nominal Surveillance Feed") if keras_result else "Nominal Surveillance Feed"
-            )
-        )
-
+    def analyze_frame(self, frame: np.ndarray, return_annotated: bool = True, conf_threshold: float = 0.35) -> Dict[str, Any]:
+        """One live frame: people, objects, falls and thefts. Violence needs several seconds, so it is not judged here."""
+        t0 = time.time()
+        ok, msg, _ = self.validator.validate_frame(frame)
+        people, objects, incidents, annotated = [], [], [], None
+        if ok:
+            with self.lock:
+                self.frame_count += 1
+                n, now = self.frame_count, time.time()
+                people = self.pose_model.detect([frame], conf_threshold)[0] if self.pose_model else []
+                objects = self._objects(frame, people, conf_threshold)
+                incidents += self.incident_detector.analyze_frame(people, now)
+                incidents += self.fall_detector.analyze_fall(detections=objects, frame=frame, frame_number=n, current_time=now)
+                incidents += self.theft_detector.analyze_theft(detections=objects, frame=frame, frame_number=n, current_time=now)
+            for inc in incidents:
+                scored = score_severity(inc, {"num_actors": len(people)})
+                inc.update(severityScore=scored["score"], severity=scored["label"].capitalize(), source="rule")
+            if return_annotated:
+                img = frame.copy()
+                draw_people(img, people)
+                self._draw_objects(img, objects)
+                annotated = self._to_data_url(img)
         return {
-            "status": "success",
-            "isThreat": bool(overall_threat),
-            "label": threat_label,
-            "threatType": threat_type,
-            "severity": overall_severity if overall_threat else "Low",
-            "maxSeverityScore": max_severity_score if overall_threat else 0,
-            "incidents": confirmed_incidents if overall_threat else [],
-            "incidentsCount": len(confirmed_incidents) if overall_threat else 0,
-            "kerasResult": keras_result,
-            "objects": last_analysis.get("objects", []) if last_analysis else [],
-            "poses": last_analysis.get("poses", []) if last_analysis else [],
-            "annotatedFrame": last_analysis.get("annotatedFrame") if last_analysis else None,
-            "framesProcessed": n,
-            "processingTimeMs": proc_ms
+            "status": "success" if ok else "warning",
+            **({} if ok else {"message": msg}),
+            "frameNumber": self.frame_count,
+            "objects": objects,
+            "objectsCount": len(objects),
+            "poses": people,
+            "posesCount": len(people),
+            "incidents": incidents,
+            "hasIncident": bool(incidents),
+            "annotatedFrame": annotated,
+            "processingTimeMs": round((time.time() - t0) * 1000),
         }
 
-    def render_overlay(
-        self,
-        frame: np.ndarray,
-        detections: List[Dict[str, Any]],
-        poses: List[Dict[str, Any]],
-        incidents: List[Dict[str, Any]]
-    ) -> np.ndarray:
-        """
-        Draw visual annotations:
-        - Bounding boxes for persons and valuable objects
-        - Pose skeleton lines and joints
-        - Incident alert banners / warning boxes
-        """
-        output = frame.copy()
-        h, w = output.shape[:2]
+    # ---- helpers -------------------------------------------------------------------
 
-        # 1. Draw Poses (skeleton joints)
-        if self.pose_estimator and poses:
-            output = self.pose_estimator.draw_pose(output, poses)
+    def _objects(self, frame, people, conf=0.35):
+        """People come from YOLO-pose; YOLOv8n adds everything else."""
+        found = [{"bbox": p["bbox"], "conf": p["conf"], "class": 0, "class_name": "person"} for p in people]
+        if self.yolo:
+            others = self.yolo.predict(np.ascontiguousarray(frame[:, :, ::-1]), conf=conf)
+            found += [d for d in others if d["class_name"] in RELEVANT_OBJECTS or (d["class_name"] == "person" and not self.pose_model)]
+        return found
 
-        # 2. Draw Object Detections
-        for det in detections:
-            bbox = [int(v) for v in det["bbox"]]
-            conf = det.get("conf", 0.0)
-            c_name = det.get("class_name", "object")
+    @staticmethod
+    def _find_fall(frames, people):
+        detector = SmartFallDetector(camera_id="cam_main")
+        for i, (frame, group) in enumerate(zip(frames, people)):
+            dets = [{"bbox": p["bbox"], "conf": p["conf"], "class_name": "person"} for p in group]
+            for inc in detector.analyze_fall(detections=dets, frame=frame, frame_number=i, current_time=0):
+                return {"type": "fall_detected", "severity": "High", "severityScore": 70, "confidence": inc["confidence"],
+                        "source": "rule", "description": "A person dropped quickly and stayed low.", "bbox": inc["bbox"]}
+        return None
 
-            is_valuable = c_name in {"backpack", "handbag", "suitcase", "laptop", "cell phone"}
-            color = (255, 180, 0) if is_valuable else ((0, 240, 120) if c_name == "person" else (200, 200, 200))
+    @staticmethod
+    def _describe(scene):
+        n = scene["peopleMax"]
+        who = "No person could be outlined clearly" if n == 0 else "1 person visible" if n == 1 else f"{n} people visible"
+        return f"Violent movement detected. {who}{', in close contact' if scene['closeContactFrames'] else ''}."
 
-            cv2.rectangle(output, (bbox[0], bbox[1]), (bbox[2], bbox[3]), color, 2)
-            label = f"{c_name.upper()} {int(conf*100)}%"
-            # Label background
-            (lw, lh), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-            cv2.rectangle(output, (bbox[0], max(0, bbox[1] - lh - 6)), (bbox[0] + lw + 6, max(0, bbox[1])), color, -1)
-            cv2.putText(output, label, (bbox[0] + 3, max(lh + 2, bbox[1] - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1, cv2.LINE_AA)
+    @staticmethod
+    def _union(boxes):
+        if not boxes:
+            return None
+        b = np.array(boxes)
+        return [float(v) for v in (*b[:, :2].min(0), *b[:, 2:].max(0))]
 
-        # 3. Draw Incident Bounding Boxes and Banners
-        for inc in incidents:
-            inc_bbox = inc.get("bbox")
-            if inc_bbox and len(inc_bbox) == 4:
-                ib = [int(v) for v in inc_bbox]
-                # High-contrast red/critical border
-                cv2.rectangle(output, (ib[0], ib[1]), (ib[2], ib[3]), (0, 0, 255), 3)
-                alert_text = f"ALERT: {inc.get('type', 'threat').replace('_', ' ').upper()}"
-                cv2.putText(output, alert_text, (ib[0], max(20, ib[1] - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 255), 2, cv2.LINE_AA)
+    @staticmethod
+    def _draw_objects(img, objects):
+        for o in objects:
+            if o["class_name"] == "person":
+                continue
+            x1, y1, x2, y2 = (int(v) for v in o["bbox"])
+            cv2.rectangle(img, (x1, y1), (x2, y2), (255, 180, 0), 2)
+            cv2.putText(img, o["class_name"], (x1 + 2, max(14, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 180, 0), 1, cv2.LINE_AA)
 
-        # 4. Top status banner
-        if incidents:
-            top_text = f"CRITICAL INCIDENTS: {len(incidents)} DETECTED"
-            cv2.rectangle(output, (0, 0), (w, 32), (0, 0, 180), -1)
-            cv2.putText(output, top_text, (12, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
-
-        return output
-
-    def _frame_to_base64(self, frame: np.ndarray) -> str:
-        # If RGB, convert to BGR for cv2 imencode
-        if len(frame.shape) == 3:
-            bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-        else:
-            bgr = frame
-        _, buffer = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
-        b64 = base64.b64encode(buffer).decode("utf-8")
-        return f"data:image/jpeg;base64,{b64}"
-
+    @staticmethod
+    def _to_data_url(rgb):
+        ok, buf = cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])
+        return "data:image/jpeg;base64," + base64.b64encode(buf).decode() if ok else None

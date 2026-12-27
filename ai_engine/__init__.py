@@ -1,14 +1,8 @@
 """
-AI CCTV Multi-Detection Engine
-Integrated from ai-cctv-threat-detection:
-- YOLOv8 Object Detection (Ultralytics)
-- MediaPipe Pose Estimation & Skeleton Tracking
-- Context-Aware Smart Fall Detector
-- Smart Theft & Valuables Detector
-- Multi-Threat Incident Detector (Attacks, Falls, Intrusions, Thefts, Violence)
-- Severity Risk Scorer
-- TimeDistributed + LSTM Deep Learning Violence Classifier (cctvmodel.keras)
-- Model Training & Evaluation Suite (Behavior, Pose, YOLO, Metrics)
+CCTV AI engine
+- Violence: MViT-v2-S video transformer (violence_mvit.pth) makes the decision
+- People and skeletons: YOLOv8n-pose shows who and where, and feeds the fall detector
+- Objects: YOLOv8n, for the live view and the theft rule
 """
 
 from . import models

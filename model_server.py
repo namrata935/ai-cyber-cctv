@@ -4,11 +4,11 @@ import io
 import time
 import base64
 import logging
+import tempfile
+import uuid
 from typing import List, Dict, Any
 
-# Setup environment for Keras & Ultralytics
-os.environ.setdefault("KERAS_BACKEND", "tensorflow")
-os.environ.setdefault("KERAS_HOME", "/tmp/.keras")
+# Setup environment for Ultralytics
 os.environ.setdefault("YOLO_CONFIG_DIR", "/tmp/.ultralytics")
 os.environ.setdefault("MPLCONFIGDIR", "/tmp")
 
@@ -19,7 +19,7 @@ import numpy as np
 import cv2
 
 import vms_db
-from ai_engine.cctv_ai_pipeline import CCTVThreatEngine
+from ai_engine.cctv_ai_pipeline import CCTVThreatEngine, ModelUnavailable
 from ai_engine.training.evaluate import get_model_performance_metrics
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -29,20 +29,14 @@ logger = logging.getLogger("model_server")
 vms_db.seed_db_if_empty()
 logger.info(f"[+] Local SQLite Database active: {vms_db.DB_FILE}")
 
-LOCAL_KERAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cctvmodel.keras")
-DOWNLOADS_KERAS = "/Users/namratasrinivasa/Downloads/cctvmodel.keras"
-KERAS_PATH = LOCAL_KERAS if os.path.exists(LOCAL_KERAS) else DOWNLOADS_KERAS
-
 YOLO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yolov8n.pt")
+MAX_UPLOAD_MB = 500
 
 app = Flask(__name__)
 CORS(app)
 
 logger.info("[*] Initializing CCTV Multi-Threat Engine...")
-engine = CCTVThreatEngine(
-    keras_model_path=KERAS_PATH if os.path.exists(KERAS_PATH) else None,
-    yolo_model_path=YOLO_PATH if os.path.exists(YOLO_PATH) else "yolov8n.pt"
-)
+engine = CCTVThreatEngine(yolo_model_path=YOLO_PATH if os.path.exists(YOLO_PATH) else "yolov8n.pt")
 logger.info("[+] CCTV Multi-Threat Engine online!")
 
 
@@ -61,39 +55,34 @@ def decode_base64_to_cv2(b64_str: str) -> np.ndarray:
 def model_status():
     return jsonify({
         "status": "online",
-        "ready": True,
+        "ready": engine.violence_model is not None,
         "models": {
+            "violence": {
+                "name": "MViT-v2-S video transformer",
+                "ready": engine.violence_model is not None,
+                "role": "Decides whether a clip is violent",
+                "device": engine.violence_model.device if engine.violence_model else "unavailable"
+            },
+            "pose": {
+                "name": "YOLOv8n-pose",
+                "ready": engine.pose_model is not None,
+                "role": "Finds every person and their skeleton",
+                "landmarks": 17
+            },
             "yolo": {
                 "name": "YOLOv8n",
                 "ready": engine.yolo is not None,
-                "classes": "COCO (persons, bags, laptops, phones)",
+                "classes": "Bags, laptops, phones, knives, bats",
                 "device": getattr(engine.yolo, "device", "cpu") if engine.yolo else "unavailable"
-            },
-            "pose": {
-                "name": "MediaPipe Pose",
-                "ready": engine.pose_estimator is not None,
-                "landmarks": 33
-            },
-            "kerasLstm": {
-                "name": "cctvmodel.keras",
-                "path": KERAS_PATH,
-                "ready": engine.keras_model is not None,
-                "architecture": "MobileNetV2 + TimeDistributed + LSTM Sequence Classifier"
             },
             "incidentEngine": {
                 "ready": True,
-                "capabilities": [
-                    "Fall Detection (Trajectory + Horizontal Posture + Lack of Motion)",
-                    "Theft Detection (Valuable Objects + Ownership Association + Removal)",
-                    "Physical Attack & Strike Detection (Wrist velocity vectors)",
-                    "Proximity Violence & Altercations",
-                    "Restricted Perimeter Intrusion & Tripwire Line Crossing"
-                ]
+                "capabilities": ["Fall detection", "Removed valuables (live view)", "Restricted zones (when configured)"]
             }
         },
         "metrics": get_model_performance_metrics(),
-        "modelName": "CCTV Threat Multi-Model Suite (YOLOv8 + MediaPipe + cctvmodel.keras)",
-        "targetFps": 15
+        "modelName": "Video transformer + YOLO-pose",
+        "windowSeconds": 5
     })
 
 
@@ -328,154 +317,114 @@ def auth_logout():
     return jsonify({"status": "success"})
 
 
+def _record_threat(result: Dict[str, Any], source: str, camera_id: str) -> None:
+    """Stores one incident with its snapshot, linked to each other, and forwards it for correlation."""
+    top = max(result["incidents"], key=lambda i: i.get("severityScore", 0))
+    ref = uuid.uuid4().hex[:8].upper()
+    inc_id, ev_id = f"INC-{ref}", f"EV-{ref}"
+    vms_db.insert_incident({
+        "id": inc_id, "type": top["type"], "kind": "Physical", "source": source,
+        "severity": top["severity"], "risk": int(top["severityScore"]), "status": "Open",
+        "description": top["description"], "evidenceRef": ev_id,
+    })
+    if result.get("annotatedFrame"):
+        vms_db.insert_evidence({
+            "id": ev_id, "incident": inc_id, "file": f"{top['type']}_{ref.lower()}.jpg", "kind": "Snapshot",
+            "snapshotData": result["annotatedFrame"], "tags": ["AI Detection", top["type"].replace("_", " ").title()],
+        })
+    forward_to_cyber(camera_id, top["type"], top["severity"], top["severityScore"] / 100.0, top["description"], inc_id)
+    result["incidentId"], result["evidenceId"] = inc_id, ev_id
+
+
+def _threshold(value) -> float:
+    return min(max(float(value), 0.05), 0.95)
+
+
+def _failed(e: Exception):
+    """Never turns a failure into a verdict: the caller must be able to tell 'safe' from 'not checked'."""
+    if isinstance(e, ModelUnavailable):
+        return jsonify({"status": "error", "message": str(e)}), 503
+    if isinstance(e, (ValueError, OSError)):
+        return jsonify({"status": "error", "message": str(e) or "The input could not be read."}), 400
+    logger.error("Inference error: %s", e, exc_info=True)
+    return jsonify({"status": "error", "message": "The AI engine hit an unexpected error. See the server log."}), 500
+
+
 @app.route("/api/model/predict", methods=["POST"])
 def predict():
-    """
-    Standard sequence prediction endpoint (supports 15-frame sequence from webcam or video).
-    Enriched with full incident detection, YOLO detections, pose estimation, and annotated visualization.
-    """
+    """Judges a short sequence of frames (ideally 16 frames covering about 5 seconds)."""
     data = request.get_json(silent=True) or {}
     raw_frames = data.get("frames", [])
-    threshold = float(data.get("threshold", 0.5))
-
     if not raw_frames:
         return jsonify({"status": "error", "message": "No 'frames' provided in request"}), 400
-
+    if len(raw_frames) > 64:
+        return jsonify({"status": "error", "message": "Send at most 64 frames, or upload the video instead."}), 400
     try:
-        cv2_frames = [decode_base64_to_cv2(f) for f in raw_frames]
-        result = engine.analyze_sequence(cv2_frames, threshold=threshold, return_annotated=True)
-
-        keras_res = result.get("kerasResult") or {}
-        raw_score = keras_res.get("rawScore", 0.0)
-        confidence = keras_res.get("confidence", 0.5)
-
-        # Auto-persist incident and snapshot to local SQLite .db if threat detected
-        if result.get("isThreat") or result.get("incidents"):
-            inc_id = f"INC-{int(time.time())}"
-            annotated_b64 = result.get("annotatedFrame")
-            first_inc = result["incidents"][0] if result.get("incidents") else {}
-            
-            vms_db.insert_incident({
-                "id": inc_id,
-                "type": first_inc.get("type", result.get("threatType", "Physical Violence")),
-                "kind": "Physical",
-                "source": "CAM-014 Lobby",
-                "severity": result.get("severity", "High"),
-                "risk": int(result.get("maxSeverityScore", 85)),
-                "status": "Open",
-                "description": result.get("threatType", "Automated threat detected"),
-                "evidenceRef": f"EV-{int(time.time() * 1000) % 100000}"
-            })
-            forward_to_cyber(
-                (request.get_json(silent=True) or {}).get("cameraId", "CAM-014"),
-                first_inc.get("type", result.get("threatType", "violence")),
-                result.get("severity", "High"),
-                float(result.get("maxSeverityScore", 85)) / 100.0,
-                result.get("threatType", "Automated threat detected"), inc_id)
-
-            if annotated_b64:
-                vms_db.insert_evidence({
-                    "id": f"EV-{int(time.time() * 1000) % 100000}",
-                    "incident": inc_id,
-                    "file": f"violence_seq_{inc_id.lower()}.jpg",
-                    "kind": "Snapshot",
-                    "snapshotData": annotated_b64,
-                    "tags": ["AI Detection", "Violence Altercation", "SQLite Archive"]
-                })
-
-        # Merge backwards-compatible fields with new multi-modal fields
-
-        # Merge backwards-compatible fields with new multi-modal fields
-        return jsonify({
-            "status": "success",
-            "isThreat": result["isThreat"],
-            "label": result["label"],
-            "threatType": result["threatType"],
-            "confidence": confidence,
-            "rawScore": raw_score,
-            "threshold": threshold,
-            "severity": result.get("severity", "Low"),
-            "maxSeverityScore": result.get("maxSeverityScore", 0),
-            "processingTimeMs": result["processingTimeMs"],
-            "framesProcessed": len(raw_frames),
-            "sampledFrames": 15,
-            "model": "cctvmodel.keras + YOLOv8 + MediaPipe",
-            "incidents": result.get("incidents", []),
-            "incidentsCount": result.get("incidentsCount", 0),
-            "objects": result.get("objects", []),
-            "poses": result.get("poses", []),
-            "annotatedFrame": result.get("annotatedFrame")
-        })
+        result = engine.analyze_sequence([decode_base64_to_cv2(f) for f in raw_frames], threshold=_threshold(data.get("threshold", 0.5)))
+        result["model"] = "MViT-v2-S + YOLOv8n-pose"
+        result["sampledFrames"] = 16
+        if result["isThreat"]:
+            _record_threat(result, str(data.get("source") or "CAM-014 Lobby")[:120], str(data.get("cameraId") or "CAM-014")[:64])
+        return jsonify(result)
     except Exception as e:
-        logger.error(f"Inference error: {e}", exc_info=True)
-        return jsonify({"status": "error", "message": str(e)}), 500
+        return _failed(e)
+
+
+@app.route("/api/model/analyze-video", methods=["POST"])
+def analyze_video():
+    """Scans a whole uploaded recording in overlapping 5 second windows and returns a timeline."""
+    upload = request.files.get("video") if (request.content_length or 0) <= MAX_UPLOAD_MB * 1024 * 1024 else None
+    if upload is None:
+        too_big = (request.content_length or 0) > MAX_UPLOAD_MB * 1024 * 1024
+        return jsonify({"status": "error", "message": f"The video is larger than {MAX_UPLOAD_MB} MB." if too_big else "No 'video' file provided"}), 413 if too_big else 400
+    fd, path = tempfile.mkstemp(suffix=".video")
+    os.close(fd)
+    try:
+        upload.save(path)
+        result = engine.analyze_video(path, threshold=_threshold(request.form.get("threshold", 0.5)))
+        result["model"] = "MViT-v2-S + YOLOv8n-pose"
+        result["sampledFrames"] = 16
+        if result["isThreat"]:
+            _record_threat(result, os.path.basename(upload.filename or "Uploaded clip")[:120], "UPLOAD")
+        return jsonify(result)
+    except Exception as e:
+        return _failed(e)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            logger.warning("Could not delete temporary upload %s", path)
+
+
+LIVE_ALERT_COOLDOWN = 20.0
+_last_live_alert: Dict[tuple, float] = {}
 
 
 @app.route("/api/ai/analyze-frame", methods=["POST"])
 def analyze_single_frame():
-    """
-    Real-time single frame analysis endpoint for live webcam feed.
-    Returns annotated frame with bounding boxes & skeleton, detected objects, and active alerts.
-    """
+    """Live overlay for one frame: people, skeletons, objects, falls and removed valuables."""
     data = request.get_json(silent=True) or {}
-    frame_b64 = data.get("frame")
-    conf_threshold = float(data.get("confThreshold", 0.35))
-
-    if not frame_b64:
+    if not data.get("frame"):
         return jsonify({"status": "error", "message": "No 'frame' provided"}), 400
-
     try:
-        cv2_frame = decode_base64_to_cv2(frame_b64)
-        result = engine.analyze_frame(cv2_frame, return_annotated=True, conf_threshold=conf_threshold)
-
-        # If live single frame flags violence or high threat, persist to local SQLite .db
-        if result.get("hasIncident") and result.get("incidents"):
-            violence_inc = next(
-                (i for i in result["incidents"] if "violence" in i.get("type", "") or "attack" in i.get("type", "")),
-                result["incidents"][0]
-            )
-            if violence_inc and result.get("annotatedFrame"):
-                inc_id = f"INC-{int(time.time())}"
-                vms_db.insert_incident({
-                    "id": inc_id,
-                    "type": violence_inc.get("type", "Live Threat"),
-                    "kind": "Physical",
-                    "source": "CAM-014 Lobby (Live)",
-                    "severity": violence_inc.get("severity", "High"),
-                    "risk": int(violence_inc.get("severityScore", 80)),
-                    "status": "Open",
-                    "description": violence_inc.get("description", "Live single frame incident"),
-                    "evidenceRef": f"EV-{int(time.time() * 1000) % 100000}"
-                })
-                forward_to_cyber(
-                    data.get("cameraId", "CAM-014"), violence_inc.get("type", "live_threat"),
-                    violence_inc.get("severity", "High"), float(violence_inc.get("severityScore", 80)) / 100.0,
-                    violence_inc.get("description", "Live single frame incident"), inc_id)
-                vms_db.insert_evidence({
-                    "file": f"live_threat_{int(time.time())}.jpg",
-                    "incident": inc_id,
-                    "kind": "Snapshot",
-                    "snapshotData": result.get("annotatedFrame"),
-                    "tags": ["Live Detection", "Auto Stored", "SQLite .db"]
-                })
-
+        result = engine.analyze_frame(decode_base64_to_cv2(data["frame"]), conf_threshold=float(data.get("confThreshold", 0.35)))
+        if result["hasIncident"]:
+            camera = str(data.get("cameraId") or "CAM-014")[:64]
+            key = (camera, max(result["incidents"], key=lambda i: i["severityScore"])["type"])
+            if time.time() - _last_live_alert.get(key, 0) > LIVE_ALERT_COOLDOWN:
+                _last_live_alert[key] = time.time()
+                _record_threat(result, "CAM-014 Lobby (Live)", camera)
         return jsonify(result)
     except Exception as e:
-        logger.error(f"Single frame analysis error: {e}", exc_info=True)
-        return jsonify({"status": "error", "message": str(e)}), 500
+        return _failed(e)
 
 
 @app.route("/api/ai/reset", methods=["POST"])
 def reset_engine():
-    """Reset tracker and detector states."""
-    try:
-        engine.incident_detector.reset()
-        engine.fall_detector.reset()
-        engine.theft_detector.reset()
-        engine.tracker = ByteTracker(max_age=20, min_hits=2)
-        return jsonify({"status": "success", "message": "AI Engine state reset"})
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
+    """Forget people, objects and falls tracked by the live view."""
+    engine.reset()
+    _last_live_alert.clear()
+    return jsonify({"status": "success", "message": "AI Engine state reset"})
 
 
 import socket
