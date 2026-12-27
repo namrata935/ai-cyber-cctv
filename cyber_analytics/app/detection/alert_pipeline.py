@@ -119,4 +119,12 @@ def process_alerts(db: Session, alerts: list[Alert]) -> list[Any]:
             esc_row, esc_new = record_alert(db, escalation)
             if esc_new:
                 new_rows.append(esc_row)
+        if is_new:
+            from app.detection.cyber_physical import check_cyber_alert
+
+            linked = check_cyber_alert(db, row)
+            if linked is not None:
+                cp_row, cp_new = record_alert(db, linked)
+                if cp_new:
+                    new_rows.append(cp_row)
     return new_rows

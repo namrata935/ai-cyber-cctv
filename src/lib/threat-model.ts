@@ -184,22 +184,32 @@ async function postForVerdict(path: string, init: () => RequestInit, timeoutMs: 
   throw new Error("The AI engine is offline.");
 }
 
-export function runModelPrediction(frames: string[], threshold = 0.5, source?: string): Promise<PredictionResult> {
+export function runModelPrediction(
+  frames: string[],
+  threshold = 0.5,
+  source?: string,
+  cameraId?: string,
+): Promise<PredictionResult> {
   return postForVerdict(
     "/predict",
-    () => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify({ frames, threshold, source }) }),
+    () => ({
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ frames, threshold, source, ...(cameraId ? { cameraId } : {}) }),
+    }),
     45000,
   );
 }
 
 /** Uploads a whole recording. The engine scans it in 5 second windows and returns a timeline. */
-export function analyzeVideoFile(file: File, threshold = 0.5): Promise<PredictionResult> {
+export function analyzeVideoFile(file: File, threshold = 0.5, cameraId?: string): Promise<PredictionResult> {
   return postForVerdict(
     "/analyze-video",
     () => {
       const body = new FormData();
       body.append("video", file);
       body.append("threshold", String(threshold));
+      // Which camera recorded it, so the cyber side can correlate it with attacks on that camera.
+      if (cameraId) body.append("cameraId", cameraId);
       return { body };
     },
     600000,

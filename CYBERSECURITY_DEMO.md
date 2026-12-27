@@ -56,6 +56,9 @@ The backend stores IPs as keyed pseudonymous values for privacy. The displayed I
 
 ## Start the demo
 
+**Quickest way (one window):** `npm run demo` starts the cyber backend, the auth and model server, the website, the camera monitor and the syslog and Suricata collectors together (`-- --no-camera` skips the camera monitor). Then run `npm run demo:attack` in a second terminal for a menu of attacks: brute force, credential stuffing, a camera attack via syslog, an IDS alert, a multi-stage attack, insider data theft caught by the ML model, and a rogue device with ARP spoofing. Ctrl+C in the first window stops everything. The manual steps below do the same one service at a time.
+
+
 Open three PowerShell windows and leave the backend and frontend windows running.
 
 ### Window 1: backend with SQLite

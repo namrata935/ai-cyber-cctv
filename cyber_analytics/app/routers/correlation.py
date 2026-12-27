@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -18,6 +20,8 @@ from app.correlation.timeline import build_stories, collect_entries
 from app.database import get_db
 from app.deps import require_admin
 from app.models import PhysicalEvent
+
+logger = logging.getLogger("cyber_analytics.correlation")
 
 router = APIRouter(prefix="/api/v1", tags=["correlation"], dependencies=[Depends(require_admin)])
 
@@ -48,7 +52,27 @@ def ingest_physical_event(body: PhysicalEventIn, db: Session = Depends(get_db)) 
     db.commit()
     db.refresh(row)
     run_playbooks_safely(db)
-    return {"id": str(row.id), "camera_id": row.camera_id, "zone": row.zone}
+    correlated = _correlate_cyber_physical(db, row)
+    return {"id": str(row.id), "camera_id": row.camera_id, "zone": row.zone, "cyber_physical_alert": correlated}
+
+
+def _correlate_cyber_physical(db: Session, row: PhysicalEvent) -> str | None:
+    """Link an AI incident with cyber alerts on the same camera (app/detection/cyber_physical.py)."""
+    from app.detection.alert_pipeline import record_alert
+    from app.detection.cyber_physical import check_physical_event
+    from app.events import run_auto_response
+
+    try:
+        alert = check_physical_event(db, row)
+        if alert is None:
+            return None
+        alert_row, is_new = record_alert(db, alert)
+        if is_new:
+            run_auto_response(db, alert_row)
+        return str(alert_row.id)
+    except Exception:  # correlation must never make the AI engine's report fail
+        logger.exception("cyber-physical correlation failed")
+        return None
 
 
 @router.get("/physical-events")

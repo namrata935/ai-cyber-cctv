@@ -385,7 +385,8 @@ def analyze_video():
         result["model"] = "MViT-v2-S + YOLOv8n-pose"
         result["sampledFrames"] = 16
         if result["isThreat"]:
-            _record_threat(result, os.path.basename(upload.filename or "Uploaded clip")[:120], "UPLOAD")
+            camera = str(request.form.get("cameraId") or "UPLOAD").strip()[:64] or "UPLOAD"
+            _record_threat(result, os.path.basename(upload.filename or "Uploaded clip")[:120], camera)
         return jsonify(result)
     except Exception as e:
         return _failed(e)

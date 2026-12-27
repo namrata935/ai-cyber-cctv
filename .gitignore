@@ -52,3 +52,6 @@ public/footage/
 
 # Trained anomaly model and its report (rebuilt by the backend or scripts/train_ml_model.py)
 cyber_analytics/ml_models/
+
+# Demo runtime files (Suricata alert file written by npm run demo:attack)
+.demo/

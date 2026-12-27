@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     # Alert grouping and escalation (Phase 5)
     alert_dedup_window_seconds: int = 900  # repeats within 15 min update the open alert
     escalation_window_seconds: int = 3600
-    escalation_min_rules: int = 3  # distinct rules on one IP/user/camera -> RULE_MULTI_STAGE
+    escalation_min_rules: int = 3
+    cyber_physical_window_seconds: int = 600  # cyber alert + AI incident on one camera within 10 min  # distinct rules on one IP/user/camera -> RULE_MULTI_STAGE
 
     # Live Isolation Forest scoring (Phase 5)
     ml_enabled: bool = True

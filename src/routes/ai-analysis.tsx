@@ -96,6 +96,11 @@ function AiAnalysis() {
   const [liveResult, setLiveResult] = useState<SingleFrameResult | null>(null);
   const [capturedFrames, setCapturedFrames] = useState<string[]>([]);
   const [threshold, setThreshold] = useState<number>(0.5);
+  // Camera the footage belongs to; detections are sent to cyber analytics under this ID
+  // so they can be linked with attacks on the same camera.
+  const [cameraId, setCameraId] = useState<string>("");
+  const cameraIdRef = useRef("");
+  cameraIdRef.current = cameraId.trim();
   const thresholdRef = useRef(0.5);
   thresholdRef.current = threshold;
   const [activeTab, setActiveTab] = useState<string>("webcam");
@@ -272,7 +277,7 @@ function AiAnalysis() {
       const frames = [...bufferRef.current];
       setMonitor((m) => (m.state === "warming" ? { ...m, state: "analysing" } : m));
 
-      runModelPrediction(frames, thresholdRef.current, "CAM-014 Lobby (Auto Monitor)")
+      runModelPrediction(frames, thresholdRef.current, "CAM-014 Lobby (Auto Monitor)", cameraIdRef.current || undefined)
         .then((pred) => {
           monitorFailsRef.current = 0;
           if (!monitorTimerRef.current) return; // stopped while this window was being checked
@@ -367,7 +372,11 @@ function AiAnalysis() {
       setCapturedFrames(frames);
 
       setBusyStep("Checking the clip for violence...");
-      showVerdict(await runModelPrediction(frames, threshold, "CAM-014 Lobby"), "CAM-014 Lobby", frames[frames.length - 1]);
+      showVerdict(
+        await runModelPrediction(frames, threshold, "CAM-014 Lobby", cameraIdRef.current || undefined),
+        "CAM-014 Lobby",
+        frames[frames.length - 1],
+      );
     } catch (err: unknown) {
       showFailure(err);
     } finally {
@@ -388,7 +397,7 @@ function AiAnalysis() {
     setCapturedFrames([]);
     setBusyStep("Scanning the whole recording in 5 second windows...");
     try {
-      const pred = await analyzeVideoFile(file.raw, threshold);
+      const pred = await analyzeVideoFile(file.raw, threshold, cameraIdRef.current || undefined);
       showVerdict(pred, file.name);
       if (pred.isThreat && pred.peakWindow) seekUpload(pred.peakWindow.start);
     } catch (err: unknown) {
@@ -1115,6 +1124,22 @@ function AiAnalysis() {
                 />
                 <p className="mt-1 text-sm text-muted-foreground">
                   Lower catches more violence but raises more false alarms. 50% is the tested setting.
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="ai-camera-id" className="mb-1.5 block font-medium">
+                  Camera ID
+                </label>
+                <input
+                  id="ai-camera-id"
+                  value={cameraId}
+                  onChange={(e) => setCameraId(e.target.value)}
+                  placeholder="e.g. CAM-MADHU"
+                  className="w-full rounded-md border bg-background px-2.5 py-1.5 font-mono text-sm"
+                />
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Detections are reported under this camera, so Cyber Security can link them with attacks on it.
                 </p>
               </div>
 
