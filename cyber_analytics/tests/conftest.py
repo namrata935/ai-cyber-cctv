@@ -30,6 +30,9 @@ def client(monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]
 
     # Tests train the anomaly model on their own events, not the pretrained one.
     monkeypatch.setattr("app.config.settings.ml_pretrained", False)
+    # Never send real notifications from tests, whatever the local .env says.
+    for name in ("notify_webhook_url", "telegram_bot_token", "telegram_chat_id"):
+        monkeypatch.setattr(f"app.config.settings.{name}", "")
     monkeypatch.setattr("app.database.SessionLocal", TestingSession)
     monkeypatch.setattr("app.middleware.SessionLocal", TestingSession)
     app.dependency_overrides[get_db] = override_get_db

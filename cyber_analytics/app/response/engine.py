@@ -78,6 +78,18 @@ def notification_channels() -> list[str]:
     return out
 
 
+def local_time(dt: datetime) -> str:
+    """Format a timestamp in DISPLAY_TIMEZONE (IST by default), falling back to UTC."""
+    try:
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo(settings.display_timezone)
+    except Exception:
+        return f"{norm_ts(dt):%d %b %Y %H:%M:%S} UTC"
+    local = norm_ts(dt).astimezone(tz)
+    return f"{local:%d %b %Y %H:%M:%S} {local.tzname() or settings.display_timezone}"
+
+
 def format_message(alert: CyberAlert) -> str:
     where = " · ".join(p for p in (
         f"camera {alert.camera_id}" if alert.camera_id else None,
@@ -86,7 +98,7 @@ def format_message(alert: CyberAlert) -> str:
     count = (alert.raw_evidence or {}).get("occurrences")
     times = f" (x{count})" if count and int(count) > 1 else ""
     return (f"[{alert.severity.upper()}] {alert.rule_id}{times}\n{alert.explanation}"
-            + (f"\n{where}" if where else "") + f"\nAlert {alert.id} at {norm_ts(alert.created_at):%Y-%m-%d %H:%M:%S} UTC")
+            + (f"\n{where}" if where else "") + f"\nAlert {alert.id} at {local_time(alert.created_at)}")
 
 
 def _post_json(url: str, payload: dict[str, Any]) -> None:

@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     notify_webhook_url: str = ""  # Slack/Discord/Teams-style incoming webhook (JSON with "text")
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    display_timezone: str = "Asia/Kolkata"  # time zone for times in notifications (IANA name)
     vms_auth_url: str = "http://127.0.0.1:5005/api/auth"  # Flask auth server, for account lockout
 
     # Cyber-physical correlation
